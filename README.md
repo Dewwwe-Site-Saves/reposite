@@ -21,7 +21,7 @@ npm run typecheck
 npm test
 ```
 
-First start opens a setup page to create the admin account (email + password, 12 characters minimum), then lands on Settings. Settings is split in sections, one route each: Account (`/settings`), GitHub, SharePoint, Grist, Schedule & queue and Notifications. Fill in the GitHub author and token first (`/settings/github`), the sites come next. The password is changed from the Account section. Lost password:
+First start opens a setup page to create the admin account (email + password, 12 characters minimum), then lands on Settings. Settings is split in sections, one route each: Account (`/settings`), GitHub, SharePoint, Grist, Schedule & queue, Notifications and Storage. Fill in the GitHub author and token first (`/settings/github`), the sites come next. The password is changed from the Account section. Lost password:
 
 ```bash
 npx tsx scripts/reset-password.ts admin@example.com   # prints a generated password
@@ -51,6 +51,10 @@ The Schedule & queue section has three cards. "Backup schedule" carries the defa
 ### Notifications
 
 The Notifications section of Settings has an SMTP block (host, port, TLS / STARTTLS / none, credentials, sender, recipients) and two switches. With "Failure Alerts" on, every failed backup sends a mail with the error, the dates and the last lines of the log, and a restart that interrupts backups sends one mail listing them. With "Inventory Alerts" on, a site whose inventory starts failing sends one mail, and no other until an inventory of that site succeeds again: inventories run every day. "Send test mail" checks the block before saving. The password is stored encrypted, neither switch can be turned on while the block is incomplete, and a mail that cannot be sent is only logged in the container output: notifications never affect a backup.
+
+### Storage
+
+The Storage section of Settings lists the rules every backup applies, grouped by category, with a filter. A rule is a path from the web root (`wp-content/cache/` a folder, `error_log` that name in any folder, `*` within one name) and one of two actions: **Don't download** (never fetched: faster backups, not in any snapshot) or **Don't push to GitHub** (fetched into the local copy on the Reposite server, left out of the repository, latest version only). The defaults (archives of other backup plugins, caches, update leftovers, logs) can be edited or switched off, not deleted, and "Restore defaults" brings them back as shipped. Adding or editing a rule shows what its path matches in the local copies today. Any file over GitHub's 100 MB limit is kept out of GitHub whatever the rules say.
 
 ### SharePoint List update
 

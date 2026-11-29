@@ -1,12 +1,12 @@
 import { PageHeader } from '@/components/PageHeader';
 import { SettingsNav, type SettingsNavStatus } from '@/components/settings/SettingsNav';
-import { getSettings, toSettingsView, type SettingsView } from '@/lib/db';
+import { countGlobalStorageRules, getSettings, toSettingsView, type SettingsView } from '@/lib/db';
 import { SECRET_MASK } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
-/** What the nav can tell without the client: whether each integration is set up. */
-function navStatus(settings: SettingsView): SettingsNavStatus {
+/** What the nav can tell without the client: whether each integration is set up, how many storage rules apply to every site. */
+function navStatus(settings: SettingsView, storageRules: number): SettingsNavStatus {
     const sharepoint = Boolean(
         settings.spTenantId &&
         settings.spClientId &&
@@ -35,20 +35,27 @@ function navStatus(settings: SettingsView): SettingsNavStatus {
             settings.notifyOnError || settings.notifyOnInventoryError
                 ? { text: 'On', tone: 'on' }
                 : { text: 'Off', tone: 'off' },
+        storage: {
+            text: `${storageRules} ${storageRules === 1 ? 'rule' : 'rules'}`,
+            tone: storageRules > 0 ? 'on' : 'off',
+        },
     };
 }
 
 export default async function SettingsLayout({ children }: { children: React.ReactNode }) {
-    const settings = toSettingsView(await getSettings());
+    const [settings, storageRules] = await Promise.all([
+        getSettings().then(toSettingsView),
+        countGlobalStorageRules(),
+    ]);
 
     return (
         <div className="space-y-3">
             <PageHeader
                 title="Settings"
-                subtitle="Configure GitHub repository integrations, SharePoint and Grist sync, alert triggers, and credentials."
+                subtitle="Configure GitHub repository integrations, SharePoint and Grist sync, alert triggers, credentials, and what the backups leave out."
             />
             <div className="flex flex-col gap-2.5 lg:flex-row">
-                <SettingsNav status={navStatus(settings)} />
+                <SettingsNav status={navStatus(settings, storageRules)} />
                 <div className="min-w-0 flex-1">{children}</div>
             </div>
         </div>

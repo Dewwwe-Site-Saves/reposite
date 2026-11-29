@@ -7,6 +7,7 @@ import type { IconSvgElement } from '@hugeicons/react';
 import {
     Book02Icon,
     Github01Icon,
+    HardDriveIcon,
     Notification01Icon,
     Table01Icon,
     Time04Icon,
@@ -28,6 +29,7 @@ export interface SettingsNavStatus {
     sharepoint: SectionStatus;
     grist: SectionStatus;
     notifications: SectionStatus;
+    storage: SectionStatus;
 }
 
 const DOT: Record<StatusTone, string> = {
@@ -88,6 +90,12 @@ export function SettingsNav({ status }: { status: SettingsNavStatus }) {
                     label: 'Notifications',
                     icon: Notification01Icon,
                     status: status.notifications,
+                },
+                {
+                    href: '/settings/storage',
+                    label: 'Storage',
+                    icon: HardDriveIcon,
+                    status: status.storage,
                 },
             ],
         },
