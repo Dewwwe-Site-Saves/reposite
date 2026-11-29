@@ -7,11 +7,11 @@
  */
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { getSiteConfig } from '../lib/db';
+import { getSiteConfig, getStorageRules } from '../lib/db';
 import { createLogger } from '../lib/engine/logger';
 import { createRemoteFactory, remoteRootDir } from '../lib/engine/remote';
 import { readManifest } from '../lib/engine/manifest';
-import { DEFAULT_EXCLUDES } from '../lib/engine/storage';
+import { compilePatterns, patternsFor } from '../lib/engine/storage';
 import { planSync, scanRemote, syncFiles } from '../lib/engine/sync';
 import { initDatabase, prisma } from '../lib/prisma';
 
@@ -42,6 +42,8 @@ if (!site) {
 const log = createLogger(`[${site.domain}]`, (entry) =>
     console.log(`${entry.time} [${entry.level}] ${entry.msg}`),
 );
+// The exclusions a real backup of this site applies, as resolved from the database.
+const excludes = patternsFor(await getStorageRules(row!.id), 'exclude');
 const factory = createRemoteFactory(site);
 const rootDir = remoteRootDir(site);
 console.log(
@@ -52,7 +54,7 @@ if (values.sync) {
     const stats = await syncFiles(factory, path.resolve(values.sync), rootDir, {
         mode: 'incremental',
         log,
-        excludes: DEFAULT_EXCLUDES,
+        excludes,
     });
     console.log(stats);
 } else {
@@ -62,7 +64,13 @@ if (values.sync) {
     );
     try {
         const started = Date.now();
-        const { files, listErrors } = await scanRemote(clients, rootDir, log);
+        const { files, listErrors } = await scanRemote(
+            clients,
+            rootDir,
+            log,
+            undefined,
+            compilePatterns(excludes),
+        );
         const plan = planSync(localRoot, files, 'incremental', readManifest(localRoot));
         console.log({
             scanned: files.length,

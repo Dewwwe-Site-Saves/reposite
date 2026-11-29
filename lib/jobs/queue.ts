@@ -357,7 +357,7 @@ async function executeInventory(
     };
 }
 
-/** The job row already carries the outcome of the run: an inventory that cannot be stored (the site was deleted meanwhile) is logged, it does not turn the job into a failure. */
+/** Same rule as `storeInventory`: large files that cannot be stored are logged, the job keeps its outcome. */
 async function storeLargeFiles(siteId: number, report: StorageReport): Promise<void> {
     try {
         await saveLargeFiles(siteId, report);
@@ -366,6 +366,7 @@ async function storeLargeFiles(siteId: number, report: StorageReport): Promise<v
     }
 }
 
+/** The job row already carries the outcome of the run: an inventory that cannot be stored (the site was deleted meanwhile) is logged, it does not turn the job into a failure. */
 async function storeInventory(siteId: number, inventory: Inventory, readAt: Date): Promise<void> {
     try {
         await saveInventory(siteId, inventory, readAt);

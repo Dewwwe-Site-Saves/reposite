@@ -154,11 +154,7 @@ export interface CommitResult {
 }
 
 /**
- * Stages everything and commits with `tag` when the tree changed. With a clean tree no
- * commit and no tag are created, so a run that downloaded nothing leaves no empty snapshot.
- * Tracked files the `.gitignore` now lists leave the index first: `add --all` never drops
- * a tracked file by itself, so a new rule or a file grown over GitHub's limit would
- * otherwise keep being committed. They stay on disk and in the earlier snapshots.
+ * Stages everything and commits with `tag` when the tree changed. With a clean tree no commit and no tag are created, so a run that downloaded nothing leaves no empty snapshot. Tracked files the `.gitignore` now lists leave the index first: `add --all` never drops a tracked file by itself, so a new rule or a file grown over GitHub's limit would otherwise keep being committed. They stay on disk and in the earlier snapshots.
  */
 export async function commitAndTag(
     ctx: GitContext,

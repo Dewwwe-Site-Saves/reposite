@@ -149,6 +149,7 @@ export function needsDownload(
     return entry.mtime !== null && entry.mtime.getTime() - stat.mtimeMs > MTIME_TOLERANCE_MS;
 }
 
+/** Exact within the tolerance, on purpose. An FTP host without MLSD lists a file older than six months with its day only, so such a file is downloaded once more when it crosses that age; a rule that read a midnight date as "same day" would depend on the server's time zone. */
 function sameDate(remote: Date | null, recordedMs: number | null): boolean {
     if (remote === null || recordedMs === null) return remote === null && recordedMs === null;
     return Math.abs(remote.getTime() - recordedMs) <= MTIME_TOLERANCE_MS;

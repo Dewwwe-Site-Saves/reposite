@@ -356,7 +356,7 @@ export async function listInstalledComponents(): Promise<ComponentRow[]> {
 
 // ============ Storage ============
 
-/** Adds the default rules the table lacks, matched on `defaultKey`: a default from a new version arrives at the next start, a default switched off or edited keeps its state. Returns the number of rules added. */
+/** Adds the default rules the table lacks, matched on `defaultKey`: a default from a new version arrives at the next start, a default switched off or edited keeps its state. A default is never deleted, only switched off (the API refuses it), since this would bring it back. Returns the number of rules added. */
 export async function seedStorageRules(): Promise<number> {
     const existing = await prisma.storageRule.findMany({
         where: { defaultKey: { not: null } },

@@ -107,7 +107,7 @@ export async function runBackup(
         }
 
         // 6. What the local copy holds, and the `.gitignore` block that keeps part of it out of GitHub.
-        storage = applyStorageRules(
+        storage = await applyStorageRules(
             localRoot,
             site.webRootPath,
             options.storageRules,

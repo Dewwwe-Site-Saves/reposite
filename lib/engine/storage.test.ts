@@ -18,6 +18,7 @@ import {
 import type { StorageRule } from './types';
 
 let localRoot: string;
+const quiet = createLogger('[test]');
 
 beforeEach(() => {
     localRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'reposite-storage-'));
@@ -88,6 +89,11 @@ describe('replaceManagedBlock', () => {
         expect(replaceManagedBlock('', block)).toBe(`${block}\n`);
     });
 
+    it('takes a block that lost its end marker to the end of the file', () => {
+        const orphan = `*.mmdb\n\n${MANAGED_BEGIN}\n/www/old/\n# mine, written after\n`;
+        expect(replaceManagedBlock(orphan, block)).toBe(`*.mmdb\n\n${block}\n`);
+    });
+
     it('replaces the block in place and keeps the rest', () => {
         const first = replaceManagedBlock('*.mmdb\n', block);
         const other = renderManagedBlock(
@@ -125,7 +131,7 @@ describe('renderManagedBlock', () => {
 });
 
 describe('measureLocalCopy', () => {
-    it('sizes everything but .git, and flags what stays out of GitHub', () => {
+    it('sizes everything but .git, and flags what stays out of GitHub', async () => {
         writeLocal('.git/objects/pack', 'x'.repeat(1000));
         writeLocal('db.sql', 'x'.repeat(40));
         writeLocal('www/index.php', 'x'.repeat(10));
@@ -133,11 +139,12 @@ describe('measureLocalCopy', () => {
         writeLocal('www/wp-content/uploads/b.mov', 'x'.repeat(20));
         writeLocal('www/wp-content/logs/debug.txt', 'x'.repeat(5));
 
-        const report = measureLocalCopy(
+        const report = await measureLocalCopy(
             localRoot,
             'www',
             compilePatterns(['wp-content/uploads/videos/', '*.mov']),
             new Set(['www/index.php']),
+            quiet,
             35,
         );
 
@@ -159,26 +166,52 @@ describe('measureLocalCopy', () => {
         expect(report.largest.find((file) => file.path === 'db.sql')?.changed).toBe(false);
     });
 
-    it('applies the rules from the web root only', () => {
+    it('applies the rules from the web root only', async () => {
         writeLocal('wp-content/cache/x.html', 'x');
         writeLocal('www/wp-content/cache/y.html', 'y');
-        const report = measureLocalCopy(
+        const report = await measureLocalCopy(
             localRoot,
             'www',
             compilePatterns(['wp-content/cache/']),
             new Set(),
+            quiet,
         );
         expect(report.largest.filter((file) => file.localOnly).map((file) => file.path)).toEqual([
             'www/wp-content/cache/y.html',
         ]);
     });
 
-    it('reports an empty copy when the clone does not exist yet', () => {
-        const report = measureLocalCopy(
+    it('leaves out what it cannot read, with a warning', async () => {
+        writeLocal('www/index.php', 'x'.repeat(10));
+        writeLocal('www/private/secret.php', 'x');
+        const locked = path.join(localRoot, 'www/private');
+        fs.chmodSync(locked, 0o000);
+        const entries: string[] = [];
+        const log = createLogger('[test]', (entry) => entries.push(`${entry.level} ${entry.msg}`));
+        try {
+            const report = await measureLocalCopy(
+                localRoot,
+                'www',
+                compilePatterns([]),
+                new Set(),
+                log,
+            );
+            expect(report.totalFiles).toBe(1);
+        } finally {
+            fs.chmodSync(locked, 0o755);
+        }
+        expect(
+            entries.some((entry) => entry.startsWith('warn') && entry.includes('www/private/')),
+        ).toBe(true);
+    });
+
+    it('reports an empty copy when the clone does not exist yet', async () => {
+        const report = await measureLocalCopy(
             path.join(localRoot, 'missing'),
             'www',
             compilePatterns([]),
             new Set(),
+            quiet,
         );
         expect(report).toEqual({
             totalFiles: 0,
@@ -191,14 +224,14 @@ describe('measureLocalCopy', () => {
 });
 
 describe('applyStorageRules', () => {
-    it('writes the block next to the lines written by hand and warns about files over the limit', () => {
+    it('writes the block next to the lines written by hand and warns about files over the limit', async () => {
         writeLocal('.gitignore', '*.mmdb\n');
         writeLocal('www/index.php', '<?php');
         writeSparse('www/wp-content/uploads/hero.mp4', GITHUB_FILE_LIMIT_BYTES + 1);
         const entries: string[] = [];
         const log = createLogger('[test]', (entry) => entries.push(`${entry.level} ${entry.msg}`));
 
-        const report = applyStorageRules(
+        const report = await applyStorageRules(
             localRoot,
             'www',
             [{ pattern: 'wp-content/cache/', action: 'exclude' }],
@@ -222,16 +255,16 @@ describe('applyStorageRules', () => {
         ).toBe(true);
     });
 
-    it('drops a file from the block once it is back under the limit', () => {
+    it('drops a file from the block once it is back under the limit', async () => {
         writeSparse('www/big.zip', GITHUB_FILE_LIMIT_BYTES + 1);
         const log = createLogger('[test]');
-        applyStorageRules(localRoot, 'www', [], new Set(), log);
+        await applyStorageRules(localRoot, 'www', [], new Set(), log);
         expect(fs.readFileSync(path.join(localRoot, '.gitignore'), 'utf8')).toContain(
             '/www/big.zip',
         );
 
         fs.truncateSync(path.join(localRoot, 'www/big.zip'), 10);
-        applyStorageRules(localRoot, 'www', [], new Set(), log);
+        await applyStorageRules(localRoot, 'www', [], new Set(), log);
         expect(fs.readFileSync(path.join(localRoot, '.gitignore'), 'utf8')).toBe(
             `${MANAGED_BEGIN}\n${MANAGED_END}\n`,
         );

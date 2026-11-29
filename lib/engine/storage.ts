@@ -163,44 +163,69 @@ export function patternsFor(
 // ============ Size report ============
 
 /**
- * Walks the local copy of the site (its files and the dump; not `.git` nor the files of the repository itself) and sizes it. A file is `localOnly` when a `localOnly` rule matches it or one of its folders, or when it is over GitHub's limit; files outside the web root (the dump) only fall under the limit. `changed` holds the clone-relative paths written by this run.
+ * Walks the local copy of the site (its files and the dump; not `.git` nor the files of the repository itself) and sizes it. A file is `localOnly` when a `localOnly` rule matches it or one of its folders, or when it is over GitHub's limit; files outside the web root (the dump) only fall under the limit. `changed` holds the clone-relative paths written by this run. Asynchronous on purpose: a copy of 100k files on a NAS disk takes seconds to stat, the server keeps answering meanwhile. An entry that cannot be read (gone since the listing, no permission) is left out of the report with a warning, never a failure.
  */
-export function measureLocalCopy(
+export async function measureLocalCopy(
     localRoot: string,
     webRootPath: string,
     localOnly: PathMatcher,
     changed: ReadonlySet<string>,
+    log: Logger,
     limitBytes = GITHUB_FILE_LIMIT_BYTES,
-): StorageReport {
+): Promise<StorageReport> {
     const files: StorageFile[] = [];
+    const unreadable: string[] = [];
     const webPrefix = webRootPath ? `${webRootPath}/` : '';
 
     /** `relDir` is relative to the clone root, '' for the root itself. */
-    function walk(dir: string, relDir: string, inheritedLocal: boolean): void {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    async function walk(dir: string, relDir: string, inheritedLocal: boolean): Promise<void> {
+        let entries: fs.Dirent[];
+        try {
+            entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        } catch (error) {
+            if (relDir === '' && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+            unreadable.push(relDir ? `${relDir}/` : '.');
+            return;
+        }
+        const pending: Promise<void>[] = [];
+        for (const entry of entries) {
             if (relDir === '' && REPOSITORY_FILES.has(entry.name)) continue;
             const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
             const fullPath = path.join(dir, entry.name);
             const fromWebRoot = webRootRelative(relPath, webPrefix);
             if (entry.isDirectory()) {
                 const matched = fromWebRoot !== null && localOnly(fromWebRoot, true);
-                walk(fullPath, relPath, inheritedLocal || matched);
+                await walk(fullPath, relPath, inheritedLocal || matched);
             } else if (entry.isFile()) {
-                const sizeBytes = fs.statSync(fullPath).size;
                 const ruled =
                     inheritedLocal || (fromWebRoot !== null && localOnly(fromWebRoot, false));
-                files.push({
-                    path: relPath,
-                    sizeBytes,
-                    localOnly: ruled || sizeBytes > limitBytes,
-                    overLimit: sizeBytes > limitBytes,
-                    changed: changed.has(relPath),
-                });
+                pending.push(
+                    fs.promises.stat(fullPath).then(
+                        ({ size }) => {
+                            files.push({
+                                path: relPath,
+                                sizeBytes: size,
+                                localOnly: ruled || size > limitBytes,
+                                overLimit: size > limitBytes,
+                                changed: changed.has(relPath),
+                            });
+                        },
+                        () => {
+                            unreadable.push(relPath);
+                        },
+                    ),
+                );
             }
         }
+        await Promise.all(pending);
     }
 
-    if (fs.existsSync(localRoot)) walk(localRoot, '', false);
+    await walk(localRoot, '', false);
+    if (unreadable.length > 0) {
+        const shown = unreadable.slice(0, 5).join(', ');
+        const more = unreadable.length > 5 ? ` and ${unreadable.length - 5} more` : '';
+        log.warn(`Storage report: could not read ${shown}${more}, left out of the sizes`);
+    }
 
     const bySize = [...files].sort(
         (a, b) => b.sizeBytes - a.sizeBytes || a.path.localeCompare(b.path),
@@ -279,14 +304,18 @@ function escapeGlob(value: string, literalStar: boolean): string {
     return value.replace(special, '\\$&').replace(/ $/, '\\ ');
 }
 
-/** `content` with its managed block replaced by `block`, or with `block` appended. Lines outside the block are kept as they are. */
+/** `content` with its managed block replaced by `block`, or with `block` appended. Lines outside the block are kept as they are. A block that lost its end marker (an edit on GitHub) runs to the end of the file: appending a second one would make the next run cut everything between the two. */
 export function replaceManagedBlock(content: string, block: string): string {
     const lines = content.split('\n');
     const begin = lines.indexOf(MANAGED_BEGIN);
-    const end = begin === -1 ? -1 : lines.indexOf(MANAGED_END, begin);
-    if (begin !== -1 && end !== -1) {
-        lines.splice(begin, end - begin + 1, block);
-        return lines.join('\n');
+    if (begin !== -1) {
+        const end = lines.indexOf(MANAGED_END, begin);
+        if (end !== -1) {
+            lines.splice(begin, end - begin + 1, block);
+            return lines.join('\n');
+        }
+        const before = lines.slice(0, begin).join('\n').replace(/\n*$/, '');
+        return `${before ? `${before}\n\n` : ''}${block}\n`;
     }
     const kept = content.replace(/\n*$/, '');
     return `${kept ? `${kept}\n\n` : ''}${block}\n`;
@@ -297,18 +326,19 @@ export function replaceManagedBlock(content: string, block: string): string {
 /**
  * Sizes the local copy, writes the managed block of its `.gitignore` and logs what stays out of GitHub. Runs after the sync, before the commit: the commit then leaves out (and stops tracking) everything the block lists.
  */
-export function applyStorageRules(
+export async function applyStorageRules(
     localRoot: string,
     webRootPath: string,
     rules: readonly StorageRule[],
     changed: ReadonlySet<string>,
     log: Logger,
-): StorageReport {
-    const report = measureLocalCopy(
+): Promise<StorageReport> {
+    const report = await measureLocalCopy(
         localRoot,
         webRootPath,
         compilePatterns(patternsFor(rules, 'localOnly')),
         changed,
+        log,
     );
     const overLimit = report.largest.filter((file) => file.overLimit);
     for (const file of overLimit) {
