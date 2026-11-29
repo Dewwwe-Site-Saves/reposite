@@ -55,3 +55,28 @@ export function contentCoveredBy(pattern: string): string | null {
     const matcher = compilePatterns([pattern.trim()]);
     return CONTENT_SAMPLES.find((sample) => covers(matcher, sample.path))?.label ?? null;
 }
+
+/** The rules "Exclude…" can make from a file, its path relative to the web root. */
+export interface FilePatterns {
+    /** The file alone; a file at the web root has no folder to anchor it, so its name matches in any folder. */
+    file: string;
+    fileAnyDepth: boolean;
+    /** Its folder, null for a file at the web root (that would be the whole site). */
+    folder: string | null;
+}
+
+export function patternsForFile(relPath: string): FilePatterns {
+    const slash = relPath.lastIndexOf('/');
+    return {
+        file: relPath,
+        fileAnyDepth: slash === -1,
+        folder: slash === -1 ? null : `${relPath.slice(0, slash)}/`,
+    };
+}
+
+/** A path of the clone (`www/...`, `db.sql`) from the web root of the site, null outside it: the dump, which no rule can reach. */
+export function fromWebRoot(clonePath: string, webRootPath: string): string | null {
+    if (!webRootPath) return clonePath === 'db.sql' ? null : clonePath;
+    const prefix = `${webRootPath}/`;
+    return clonePath.startsWith(prefix) ? clonePath.slice(prefix.length) : null;
+}

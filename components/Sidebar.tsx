@@ -6,6 +6,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import {
     Clock01Icon,
     DashboardSquare01Icon,
+    FileSearchIcon,
     GlobeIcon,
     PackageIcon,
     Settings01Icon,
@@ -22,6 +23,7 @@ const LINKS = [
     { href: '/', label: 'Dashboard', icon: DashboardSquare01Icon },
     { href: '/sites', label: 'Sites', icon: GlobeIcon },
     { href: '/inventory', label: 'Inventory', icon: PackageIcon },
+    { href: '/large-files', label: 'Large files', icon: FileSearchIcon },
     { href: '/history', label: 'History', icon: Clock01Icon },
     { href: '/settings', label: 'Settings', icon: Settings01Icon },
 ];

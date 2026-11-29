@@ -540,40 +540,33 @@ export interface SiteStorageView {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Everything the Storage tab of a site shows. */
-export async function getSiteStorage(siteId: number): Promise<SiteStorageView> {
-    const [own, global, overrides, largeFiles, measured] = await Promise.all([
-        prisma.storageRule.findMany({ where: { siteId }, orderBy: { id: 'asc' } }),
-        listGlobalStorageRules(),
-        prisma.storageRuleOverride.findMany({ where: { siteId }, select: { ruleId: true } }),
-        prisma.siteLargeFile.findMany({ where: { siteId }, orderBy: { sizeBytes: 'desc' } }),
-        prisma.job.findMany({
-            // Successful backups only: a cancelled or failed run may have measured a partial copy.
-            where: {
-                siteId,
-                status: 'success',
-                localCopyBytes: { not: null },
-                finishedAt: { not: null },
-            },
-            orderBy: { finishedAt: 'desc' },
-            take: 2,
-        }),
-    ]);
-    const off = new Set(overrides.map((override) => override.ruleId));
+/** The stats of a site from its successful backups that measured it, null before the first. */
+async function getSiteStats(siteId: number): Promise<{ stats: StorageStats | null }> {
+    // Successful backups only: a cancelled or failed run may have measured a partial copy.
+    const measured = await prisma.job.findMany({
+        where: {
+            siteId,
+            status: 'success',
+            localCopyBytes: { not: null },
+            finishedAt: { not: null },
+        },
+        orderBy: { finishedAt: 'desc' },
+        take: 2,
+    });
     const [latest, previous] = measured;
-    let stats: StorageStats | null = null;
-    if (latest?.finishedAt) {
-        const monthAgo = await prisma.job.findFirst({
-            where: {
-                siteId,
-                status: 'success',
-                localCopyBytes: { not: null },
-                finishedAt: { lte: new Date(latest.finishedAt.getTime() - 30 * DAY_MS) },
-            },
-            orderBy: { finishedAt: 'desc' },
-            select: { localCopyBytes: true },
-        });
-        stats = {
+    if (!latest?.finishedAt) return { stats: null };
+    const monthAgo = await prisma.job.findFirst({
+        where: {
+            siteId,
+            status: 'success',
+            localCopyBytes: { not: null },
+            finishedAt: { lte: new Date(latest.finishedAt.getTime() - 30 * DAY_MS) },
+        },
+        orderBy: { finishedAt: 'desc' },
+        select: { localCopyBytes: true },
+    });
+    return {
+        stats: {
             measuredAt: latest.finishedAt,
             localCopyFiles: latest.localCopyFiles ?? 0,
             localCopyBytes: latest.localCopyBytes ?? 0,
@@ -581,8 +574,20 @@ export async function getSiteStorage(siteId: number): Promise<SiteStorageView> {
             localOnlyBytes: latest.localOnlyBytes ?? 0,
             previousBytes: previous?.localCopyBytes ?? null,
             monthAgoBytes: monthAgo?.localCopyBytes ?? null,
-        };
-    }
+        },
+    };
+}
+
+/** Everything the Storage tab of a site shows. */
+export async function getSiteStorage(siteId: number): Promise<SiteStorageView> {
+    const [own, global, overrides, largeFiles, { stats }] = await Promise.all([
+        prisma.storageRule.findMany({ where: { siteId }, orderBy: { id: 'asc' } }),
+        listGlobalStorageRules(),
+        prisma.storageRuleOverride.findMany({ where: { siteId }, select: { ruleId: true } }),
+        prisma.siteLargeFile.findMany({ where: { siteId }, orderBy: { sizeBytes: 'desc' } }),
+        getSiteStats(siteId),
+    ]);
+    const off = new Set(overrides.map((override) => override.ruleId));
     return {
         rules: own.map(toStorageRuleView),
         globalRules: global.map((rule) => ({ ...rule, appliesHere: !off.has(rule.id) })),
@@ -621,6 +626,78 @@ export async function saveSiteStorage(
         }),
     ]);
     return getSiteStorage(siteId);
+}
+
+/** A large file of some site, for the page that lists every site. */
+export interface LargeFileWithSite extends SiteLargeFile {
+    site: { id: number; domain: string; webRootPath: string };
+}
+
+/** The largest files of every site, biggest first. */
+export function listAllLargeFiles(): Promise<LargeFileWithSite[]> {
+    return prisma.siteLargeFile.findMany({
+        orderBy: { sizeBytes: 'desc' },
+        include: { site: { select: { id: true, domain: true, webRootPath: true } } },
+    });
+}
+
+/** The stat cards of the Large files page: every site's last successful measure, added up. */
+export interface StorageOverview {
+    measuredSites: number;
+    localCopyBytes: number;
+    localOnlyBytes: number;
+    localOnlyFiles: number;
+    /** Growth over 30 days, summed over the sites measured that long ago; null when none was. */
+    monthGrowthBytes: number | null;
+    /** The site that grew the most over 30 days. */
+    topGrowth: { domain: string; bytes: number } | null;
+}
+
+export async function getStorageOverview(): Promise<StorageOverview> {
+    const sites = await prisma.site.findMany({ select: { id: true, domain: true } });
+    const overview: StorageOverview = {
+        measuredSites: 0,
+        localCopyBytes: 0,
+        localOnlyBytes: 0,
+        localOnlyFiles: 0,
+        monthGrowthBytes: null,
+        topGrowth: null,
+    };
+    for (const site of sites) {
+        const { stats } = await getSiteStats(site.id);
+        if (!stats) continue;
+        overview.measuredSites++;
+        overview.localCopyBytes += stats.localCopyBytes;
+        overview.localOnlyBytes += stats.localOnlyBytes;
+        overview.localOnlyFiles += stats.localOnlyFiles;
+        if (stats.monthAgoBytes !== null) {
+            const growth = stats.localCopyBytes - stats.monthAgoBytes;
+            overview.monthGrowthBytes = (overview.monthGrowthBytes ?? 0) + growth;
+            if (!overview.topGrowth || growth > overview.topGrowth.bytes) {
+                overview.topGrowth = { domain: site.domain, bytes: growth };
+            }
+        }
+    }
+    return overview;
+}
+
+/**
+ * Adds one rule from a file of the Large files lists, for one site or every site. Refused when the same pattern already exists there, since the list would then hold it twice.
+ */
+export async function addStorageRule(
+    siteId: number | null,
+    rule: { pattern: string; action: StorageAction; description: string | null },
+): Promise<void> {
+    const existing = await prisma.storageRule.findFirst({
+        where: { siteId, pattern: rule.pattern },
+        select: { id: true },
+    });
+    if (existing) {
+        throw new StorageRuleError(
+            `${rule.pattern} is already a rule ${siteId === null ? 'for every site' : 'of this site'}`,
+        );
+    }
+    await prisma.storageRule.create({ data: { siteId, ...rule } });
 }
 
 /** The report's totals, as columns of the job that measured them. */

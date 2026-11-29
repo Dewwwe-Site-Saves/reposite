@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contentCoveredBy } from './patterns';
+import { contentCoveredBy, fromWebRoot, patternsForFile } from './patterns';
 import { DEFAULT_STORAGE_RULES } from './storage';
 
 describe('contentCoveredBy', () => {
@@ -27,5 +27,33 @@ describe('contentCoveredBy', () => {
         for (const rule of DEFAULT_STORAGE_RULES) {
             expect(contentCoveredBy(rule.pattern), rule.pattern).toBeNull();
         }
+    });
+});
+
+describe('patternsForFile', () => {
+    it('offers the file and its folder', () => {
+        expect(patternsForFile('wp-content/uploads/videos/hero.mp4')).toEqual({
+            file: 'wp-content/uploads/videos/hero.mp4',
+            fileAnyDepth: false,
+            folder: 'wp-content/uploads/videos/',
+        });
+    });
+
+    it('has no folder for a file at the web root, whose name then matches anywhere', () => {
+        expect(patternsForFile('backup.zip')).toEqual({
+            file: 'backup.zip',
+            fileAnyDepth: true,
+            folder: null,
+        });
+    });
+});
+
+describe('fromWebRoot', () => {
+    it('strips the web root of the site, and leaves the dump out', () => {
+        expect(fromWebRoot('www/wp-content/a.zip', 'www')).toBe('wp-content/a.zip');
+        expect(fromWebRoot('domains/x/public_html/a.zip', 'domains/x/public_html')).toBe('a.zip');
+        expect(fromWebRoot('db.sql', 'www')).toBeNull();
+        expect(fromWebRoot('wp-content/a.zip', '')).toBe('wp-content/a.zip');
+        expect(fromWebRoot('db.sql', '')).toBeNull();
     });
 });

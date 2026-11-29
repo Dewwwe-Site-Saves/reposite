@@ -364,6 +364,14 @@ export const siteStorageSchema = z.object({
     disabledRuleIds: z.array(z.number().int().positive()).max(500),
 });
 
+/** "Exclude…" on a large file: a rule for its site or for every site. */
+export const excludeFileSchema = z.object({
+    siteId: z.number().int().positive(),
+    pattern: storagePatternSchema,
+    action: z.enum(STORAGE_ACTIONS satisfies readonly StorageAction[]),
+    scope: z.enum(['site', 'global']),
+});
+
 export type StorageRuleInput = z.infer<typeof storageRuleSchema>;
 
 // ============ Helpers ============

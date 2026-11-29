@@ -10,6 +10,7 @@ import {
     type StatCard,
 } from '@/components/storage/StorageStats';
 import { getSite, getSiteStorage, type StorageStats as Stats } from '@/lib/db';
+import { fromWebRoot } from '@/lib/engine/patterns';
 import { formatSize } from '@/lib/format';
 import { parseId } from '@/lib/validation';
 
@@ -48,6 +49,14 @@ function statCards(stats: Stats): StatCard[] {
     ];
 }
 
+function excludeTarget(
+    site: { id: number; domain: string; webRootPath: string },
+    clonePath: string,
+) {
+    const path = fromWebRoot(clonePath, site.webRootPath);
+    return path ? { siteId: site.id, domain: site.domain, path } : undefined;
+}
+
 /** Storage tab: what the local copy of the site holds, and the rules that shape it. */
 export default async function SiteStoragePage({ params }: { params: Promise<{ id: string }> }) {
     const id = parseId((await params).id);
@@ -55,7 +64,6 @@ export default async function SiteStoragePage({ params }: { params: Promise<{ id
     if (!site) notFound();
 
     const storage = await getSiteStorage(site.id);
-    const webPrefix = site.webRootPath ? `${site.webRootPath}/` : '';
 
     return (
         <div className="space-y-4">
@@ -81,9 +89,8 @@ export default async function SiteStoragePage({ params }: { params: Promise<{ id
                         <LargeFilesTable
                             rows={storage.largeFiles.map((file) => ({
                                 key: String(file.id),
-                                path: file.path.startsWith(webPrefix)
-                                    ? file.path.slice(webPrefix.length)
-                                    : file.path,
+                                path: fromWebRoot(file.path, site.webRootPath) ?? file.path,
+                                exclude: excludeTarget(site, file.path),
                                 sizeBytes: file.sizeBytes,
                                 localOnly: file.localOnly,
                                 overLimit: file.overLimit,

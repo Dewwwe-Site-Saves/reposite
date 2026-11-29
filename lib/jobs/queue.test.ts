@@ -87,11 +87,14 @@ vi.mock('../engine/inventory', () => ({
 const { prisma, dataDir, cleanup } = await setupTestDatabase();
 const { encrypt } = await import('../crypto');
 const {
+    addStorageRule,
     countSiteStorageRules,
     getSettings,
     getSiteStorage,
+    getStorageOverview,
     getStorageRules,
     listActiveJobs,
+    listAllLargeFiles,
     listGlobalStorageRules,
     saveGlobalStorageRules,
     saveSiteStorage,
@@ -774,5 +777,76 @@ describe('storage', () => {
             previousBytes: 1800,
             monthAgoBytes: 1200,
         });
+    });
+
+    it('adds a rule from a large file once per scope', async () => {
+        const rule = {
+            pattern: 'wp-content/uploads/videos/',
+            action: 'localOnly' as const,
+            description: null,
+        };
+        await addStorageRule(siteA, rule);
+        await addStorageRule(null, rule);
+        await expect(addStorageRule(siteA, rule)).rejects.toBeInstanceOf(StorageRuleError);
+        await expect(addStorageRule(null, rule)).rejects.toBeInstanceOf(StorageRuleError);
+        // Another site may have the same pattern of its own.
+        await addStorageRule(siteB, rule);
+        expect(await getStorageRules(siteA)).toEqual([
+            { pattern: 'wp-content/uploads/videos/', action: 'localOnly' },
+            { pattern: 'wp-content/uploads/videos/', action: 'localOnly' },
+        ]);
+    });
+
+    it('adds up the sites for the Large files page', async () => {
+        const day = 24 * 60 * 60 * 1000;
+        const measure = (siteId: number, daysAgo: number, bytes: number, localOnly = 0) =>
+            prisma.job.create({
+                data: {
+                    siteId,
+                    status: 'success',
+                    finishedAt: new Date(Date.now() - daysAgo * day),
+                    localCopyFiles: 1,
+                    localCopyBytes: bytes,
+                    localOnlyFiles: localOnly ? 1 : 0,
+                    localOnlyBytes: localOnly,
+                },
+            });
+        await measure(siteA, 40, 1000);
+        await measure(siteA, 0, 1500, 300);
+        await measure(siteB, 0, 800);
+        await prisma.siteLargeFile.createMany({
+            data: [
+                {
+                    siteId: siteA,
+                    path: 'www/a.mp4',
+                    sizeBytes: 300,
+                    localOnly: true,
+                    overLimit: false,
+                    changed: false,
+                },
+                {
+                    siteId: siteB,
+                    path: 'db.sql',
+                    sizeBytes: 500,
+                    localOnly: false,
+                    overLimit: false,
+                    changed: true,
+                },
+            ],
+        });
+
+        expect(await getStorageOverview()).toEqual({
+            measuredSites: 2,
+            localCopyBytes: 2300,
+            localOnlyBytes: 300,
+            localOnlyFiles: 1,
+            monthGrowthBytes: 500,
+            topGrowth: { domain: 'a.example.com', bytes: 500 },
+        });
+        const files = await listAllLargeFiles();
+        expect(files.map((file) => [file.site.domain, file.path])).toEqual([
+            ['b.example.com', 'db.sql'],
+            ['a.example.com', 'www/a.mp4'],
+        ]);
     });
 });

@@ -1,3 +1,5 @@
+'use client';
+
 import { Badge } from '@/components/ui/badge';
 import {
     Table,
@@ -7,6 +9,7 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table';
+import { ExcludeMenu, type ExcludeTarget } from '@/components/storage/ExcludeMenu';
 import { formatSize } from '@/lib/format';
 
 export interface LargeFileRow {
@@ -19,12 +22,15 @@ export interface LargeFileRow {
     changed: boolean;
     /** Set on the page that lists every site. */
     domain?: string;
+    /** What a rule would be made from; omitted for a file outside the web root (the dump). */
+    exclude?: ExcludeTarget;
 }
 
 /** The largest files, biggest first, each with a bar scaled on the first one. */
 export function LargeFilesTable({ rows }: { rows: LargeFileRow[] }) {
     const largest = rows[0]?.sizeBytes ?? 0;
     const withSite = rows.some((row) => row.domain);
+    const withExclude = rows.some((row) => row.exclude);
     return (
         <div className="overflow-x-auto">
             <Table>
@@ -34,6 +40,7 @@ export function LargeFilesTable({ rows }: { rows: LargeFileRow[] }) {
                         <TableHead>File</TableHead>
                         <TableHead className="text-right">Size</TableHead>
                         <TableHead />
+                        {withExclude && <TableHead />}
                     </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -83,6 +90,11 @@ export function LargeFilesTable({ rows }: { rows: LargeFileRow[] }) {
                                     )}
                                 </span>
                             </TableCell>
+                            {withExclude && (
+                                <TableCell className="text-right">
+                                    {row.exclude && <ExcludeMenu target={row.exclude} />}
+                                </TableCell>
+                            )}
                         </TableRow>
                     ))}
                 </TableBody>

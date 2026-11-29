@@ -22,7 +22,7 @@ export function ActionToggle({
         <span
             role="radiogroup"
             aria-label="Action"
-            className="inline-flex gap-0.5 rounded-md bg-background p-0.5"
+            className="inline-flex max-w-full flex-wrap gap-0.5 rounded-md bg-background p-0.5"
         >
             {(Object.keys(LABELS) as StorageActionId[]).map((action) => (
                 <button
