@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RunCancelledError } from './cancel';
 import { createLogger } from './logger';
+import { MANIFEST_FILE, readManifest, writeManifest } from './manifest';
 import type { RemoteClientFactory } from './remote/client';
 import { compilePatterns, DEFAULT_EXCLUDES } from './storage';
 import { deleteOrphans, isSafePath, planSync, scanRemote, syncFiles } from './sync';
@@ -28,7 +29,7 @@ function localFiles(): string[] {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
             const full = path.join(dir, entry.name);
             if (entry.isDirectory()) walk(full);
-            else out.push(path.relative(localRoot, full));
+            else if (entry.name !== MANIFEST_FILE) out.push(path.relative(localRoot, full));
         }
     };
     walk(localRoot);
@@ -158,7 +159,7 @@ describe('planSync', () => {
         const { files } = await scanRemote([remote.client()], '/www', log);
         const mtime = new Date('2026-01-01T00:00:00Z');
         writeLocal('www/index.php', '<?php', mtime);
-        const plan = planSync(localRoot, files, 'incremental');
+        const plan = planSync(localRoot, files, 'incremental', new Map());
         expect(plan.toDownload.map((f) => f.path).sort()).toEqual([
             '/www/wp-config.php',
             '/www/wp-content/uploads/a.jpg',
@@ -174,31 +175,67 @@ describe('planSync', () => {
     it('downloads when the size differs', async () => {
         const { files } = await scanRemote([remote.client()], '/www', log);
         writeLocal('www/index.php', '<?php echo 1;', new Date('2026-01-01T00:00:00Z'));
-        expect(planSync(localRoot, files, 'incremental').toDownload.map((f) => f.path)).toContain(
-            '/www/index.php',
-        );
+        expect(
+            planSync(localRoot, files, 'incremental', new Map()).toDownload.map((f) => f.path),
+        ).toContain('/www/index.php');
     });
 
     it('downloads when the remote is newer beyond the tolerance', async () => {
         const { files } = await scanRemote([remote.client()], '/www', log);
         writeLocal('www/index.php', '<?php', new Date('2025-12-31T23:59:00Z'));
-        expect(planSync(localRoot, files, 'incremental').toDownload.map((f) => f.path)).toContain(
-            '/www/index.php',
-        );
+        expect(
+            planSync(localRoot, files, 'incremental', new Map()).toDownload.map((f) => f.path),
+        ).toContain('/www/index.php');
     });
 
     it('keeps a local file newer than the remote', async () => {
         const { files } = await scanRemote([remote.client()], '/www', log);
         writeLocal('www/index.php', '<?php', new Date('2026-02-01T00:00:00Z'));
         expect(
-            planSync(localRoot, files, 'incremental').toDownload.map((f) => f.path),
+            planSync(localRoot, files, 'incremental', new Map()).toDownload.map((f) => f.path),
         ).not.toContain('/www/index.php');
+    });
+
+    it('trusts the manifest over the date on disk', async () => {
+        const { files } = await scanRemote([remote.client()], '/www', log);
+        // Written long before the remote date (an old clone): the manifest says it matches.
+        writeLocal('www/index.php', '<?php', new Date('2025-06-01T00:00:00Z'));
+        const manifest = new Map([
+            ['www/index.php', { size: 5, mtimeMs: Date.parse('2026-01-01T00:00:00Z') }],
+        ]);
+        expect(
+            planSync(localRoot, files, 'incremental', manifest).toDownload.map((f) => f.path),
+        ).not.toContain('/www/index.php');
+    });
+
+    it('downloads a change that kept the size, even on a freshly written file', async () => {
+        remote.put('/www/index.php', '<?php', new Date('2026-03-01T00:00:00Z'));
+        const { files } = await scanRemote([remote.client()], '/www', log);
+        // A fresh clone: the file on disk is newer than anything on the remote.
+        writeLocal('www/index.php', '<?php', new Date('2026-06-01T00:00:00Z'));
+        const manifest = new Map([
+            ['www/index.php', { size: 5, mtimeMs: Date.parse('2026-01-01T00:00:00Z') }],
+        ]);
+        expect(
+            planSync(localRoot, files, 'incremental', manifest).toDownload.map((f) => f.path),
+        ).toContain('/www/index.php');
+    });
+
+    it('downloads when the local file lost the size the manifest recorded', async () => {
+        const { files } = await scanRemote([remote.client()], '/www', log);
+        writeLocal('www/index.php', '<?ph', new Date('2026-06-01T00:00:00Z'));
+        const manifest = new Map([
+            ['www/index.php', { size: 5, mtimeMs: Date.parse('2026-01-01T00:00:00Z') }],
+        ]);
+        expect(
+            planSync(localRoot, files, 'incremental', manifest).toDownload.map((f) => f.path),
+        ).toContain('/www/index.php');
     });
 
     it('downloads everything in full mode', async () => {
         const { files } = await scanRemote([remote.client()], '/www', log);
         writeLocal('www/index.php', '<?php', new Date('2026-01-01T00:00:00Z'));
-        expect(planSync(localRoot, files, 'full').toDownload).toHaveLength(3);
+        expect(planSync(localRoot, files, 'full', new Map()).toDownload).toHaveLength(3);
     });
 });
 
@@ -374,5 +411,74 @@ describe('syncFiles', () => {
             }),
         ).rejects.toThrow();
         expect(closed).toBe(2);
+    });
+});
+
+describe('manifest', () => {
+    it('is written by a sync and spares the next one from the dates on disk', async () => {
+        await syncFiles(remote.factory(), localRoot, '/www', {
+            mode: 'incremental',
+            log,
+            excludes: DEFAULT_EXCLUDES,
+        });
+        expect([...readManifest(localRoot).keys()]).toEqual([
+            'www/index.php',
+            'www/wp-config.php',
+            'www/wp-content/uploads/a.jpg',
+        ]);
+        expect(readManifest(localRoot).get('www/index.php')).toEqual({
+            size: 5,
+            mtimeMs: Date.parse('2026-01-01T00:00:00Z'),
+        });
+
+        // Every local file dated before the remote, as in an old clone brought up to date by git.
+        for (const relPath of localFiles()) {
+            const old = new Date('2025-01-01T00:00:00Z');
+            fs.utimesSync(path.join(localRoot, relPath), old, old);
+        }
+        const again = await syncFiles(remote.factory(), localRoot, '/www', {
+            mode: 'incremental',
+            log,
+            excludes: DEFAULT_EXCLUDES,
+        });
+        expect(again.downloaded).toBe(0);
+    });
+
+    it('keeps the previous entry of a file that failed and of a folder that could not be listed', async () => {
+        remote.put('/www/wp-content/plugins/p.php', 'plugin');
+        writeLocal('www/wp-content/plugins/p.php', 'plugin');
+        writeLocal('www/wp-config.php', 'config');
+        writeManifest(
+            localRoot,
+            new Map([
+                ['www/wp-config.php', { size: 6, mtimeMs: 1 }],
+                ['www/wp-content/plugins/p.php', { size: 6, mtimeMs: 2 }],
+            ]),
+        );
+        remote.undownloadable.add('/www/wp-config.php');
+        remote.unlistable.add('/www/wp-content/plugins');
+
+        const stats = await syncFiles(remote.factory(), localRoot, '/www', {
+            mode: 'incremental',
+            log,
+            excludes: DEFAULT_EXCLUDES,
+        });
+
+        expect(stats.failed).toBe(1);
+        const manifest = readManifest(localRoot);
+        expect(manifest.get('www/wp-config.php')).toEqual({ size: 6, mtimeMs: 1 });
+        expect(manifest.get('www/wp-content/plugins/p.php')).toEqual({ size: 6, mtimeMs: 2 });
+        expect(manifest.has('www/index.php')).toBe(true);
+    });
+
+    it('skips a malformed line', () => {
+        fs.writeFileSync(
+            path.join(localRoot, MANIFEST_FILE),
+            '["www/a.php",1,2]\n["www/b.php",3\n["www/c.php",4,null]\n',
+        );
+        expect([...readManifest(localRoot)]).toEqual([
+            ['www/a.php', { size: 1, mtimeMs: 2 }],
+            ['www/c.php', { size: 4, mtimeMs: null }],
+        ]);
     });
 });

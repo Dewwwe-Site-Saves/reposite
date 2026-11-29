@@ -129,7 +129,7 @@ The app runs the following steps for each site:
 ## Incremental vs full mode
 
 By default, backups run in **incremental** mode:
-- Compares size and modification date of each remote file with the local file
+- Compares size and modification date of each remote file with what they were at the last backup, recorded in a `.reposite-manifest` file committed with each snapshot: any copy of the repository (a fresh clone, a second machine) downloads only what changed on the site
 - Only downloads new or modified files
 - Deletes local files that no longer exist on the remote (skipped if part of the remote listing failed)
 - FTP scanning uses a pool of 5 parallel connections for faster listing

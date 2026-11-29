@@ -2,12 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { errorMessage, throwIfAborted } from './cancel';
 import type { RemoteClient, RemoteClientFactory, RemoteEntry } from './remote/client';
+import {
+    MANIFEST_FILE,
+    readManifest,
+    writeManifest,
+    type Manifest,
+    type ManifestEntry,
+} from './manifest';
 import { openClient } from './remote/connect';
 import { compilePatterns, DEFAULT_EXCLUDES, type PathMatcher } from './storage';
 import type { Logger, SyncStats } from './types';
 
-/** Local root entries never touched by the sync (git metadata, the dump, the README). */
-export const PRESERVED = new Set(['.git', '.gitignore', 'README.md', 'db.sql']);
+/** Local root entries never touched by the sync (git metadata, the dump, the README, the manifest). */
+export const PRESERVED = new Set(['.git', '.gitignore', 'README.md', 'db.sql', MANIFEST_FILE]);
 
 export const DUMP_SCRIPT_NAME = 'dewwwe-backup.php';
 export const TOKEN_FILE_NAME = '.dewwwe-backup-token';
@@ -127,23 +134,77 @@ export interface SyncPlan {
 /** Tolerance on mtime comparison: FTP servers report seconds, some round. */
 const MTIME_TOLERANCE_MS = 2000;
 
-export function needsDownload(localPath: string, entry: RemoteEntry): boolean {
+/**
+ * With a manifest entry, the remote is compared with what it was at the last sync: the local file is what was downloaded then, as long as it kept its size. Without one (a file new to the manifest, or a clone from before it existed), with the date on disk, which only says when this clone wrote the file.
+ */
+export function needsDownload(
+    localPath: string,
+    entry: RemoteEntry,
+    recorded: ManifestEntry | undefined,
+): boolean {
     const stat = fs.statSync(localPath, { throwIfNoEntry: false });
     if (!stat || !stat.isFile()) return true;
     if (stat.size !== entry.size) return true;
+    if (recorded) return recorded.size !== entry.size || !sameDate(entry.mtime, recorded.mtimeMs);
     return entry.mtime !== null && entry.mtime.getTime() - stat.mtimeMs > MTIME_TOLERANCE_MS;
 }
 
-export function planSync(localRoot: string, files: RemoteEntry[], mode: SyncMode): SyncPlan {
+function sameDate(remote: Date | null, recordedMs: number | null): boolean {
+    if (remote === null || recordedMs === null) return remote === null && recordedMs === null;
+    return Math.abs(remote.getTime() - recordedMs) <= MTIME_TOLERANCE_MS;
+}
+
+export function planSync(
+    localRoot: string,
+    files: RemoteEntry[],
+    mode: SyncMode,
+    manifest: Manifest,
+): SyncPlan {
     const toDownload: RemoteEntry[] = [];
     const remoteSet = new Set<string>();
     for (const entry of files) {
         const relPath = toRelativePath(entry.path);
         remoteSet.add(relPath);
-        if (mode === 'full' || needsDownload(path.join(localRoot, relPath), entry))
+        if (
+            mode === 'full' ||
+            needsDownload(path.join(localRoot, relPath), entry, manifest.get(relPath))
+        )
             toDownload.push(entry);
     }
     return { toDownload, unchanged: files.length - toDownload.length, remoteSet };
+}
+
+/**
+ * The manifest after a sync: the listing for every file the local copy now matches. A file whose download failed keeps its previous entry (its size check catches a partial file), and with a partial listing the entries of the files not listed are kept while they are still on disk, since orphan deletion was skipped.
+ */
+export function nextManifest(
+    previous: Manifest,
+    files: RemoteEntry[],
+    failed: ReadonlySet<string>,
+    keepUnlisted: boolean,
+    localRoot: string,
+): Manifest {
+    const next: Manifest = new Map();
+    for (const entry of files) {
+        const relPath = toRelativePath(entry.path);
+        if (failed.has(relPath)) {
+            const old = previous.get(relPath);
+            if (old) next.set(relPath, old);
+        } else {
+            next.set(relPath, { size: entry.size, mtimeMs: entry.mtime?.getTime() ?? null });
+        }
+    }
+    if (keepUnlisted) {
+        for (const [relPath, entry] of previous) {
+            if (
+                !next.has(relPath) &&
+                !failed.has(relPath) &&
+                fs.existsSync(path.join(localRoot, relPath))
+            )
+                next.set(relPath, entry);
+        }
+    }
+    return next;
 }
 
 export interface DownloadStats {
@@ -260,7 +321,8 @@ export async function syncFiles(
             log.info(`  Local tree cleared (${deleted} files)`);
         }
 
-        const plan = planSync(localRoot, files, mode);
+        const manifest = readManifest(localRoot);
+        const plan = planSync(localRoot, files, mode, manifest);
         log.info(`  ${plan.toDownload.length} files to download, ${plan.unchanged} unchanged`);
         const { downloaded, failed, downloadedPaths } = await downloadFiles(
             clients,
@@ -280,6 +342,17 @@ export async function syncFiles(
                 deleted = deleteOrphans(localRoot, plan.remoteSet);
             }
         }
+
+        const written = new Set(downloadedPaths);
+        const failedPaths = new Set(
+            plan.toDownload
+                .map((entry) => toRelativePath(entry.path))
+                .filter((p) => !written.has(p)),
+        );
+        writeManifest(
+            localRoot,
+            nextManifest(manifest, files, failedPaths, listErrors > 0, localRoot),
+        );
 
         const stats: SyncResult = {
             scanned: files.length,

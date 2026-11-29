@@ -128,7 +128,7 @@ describe('runBackup', () => {
 
         expect(bareGit('tag')).toBe(result.tag);
         expect(bareGit('ls-tree', '--name-only', 'main')).toBe(
-            ['.gitignore', 'db.sql', 'www'].join('\n'),
+            ['.gitignore', '.reposite-manifest', 'db.sql', 'www'].join('\n'),
         );
         expect(fs.readFileSync(path.join(localRoot, 'db.sql'), 'utf8')).toBe(SQL);
 
@@ -219,6 +219,7 @@ describe('runBackup', () => {
         expect(second.storage).toMatchObject({ localOnlyFiles: 1, localOnlyBytes: 4 });
         expect(bareGit('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual([
             '.gitignore',
+            '.reposite-manifest',
             'db.sql',
             'www/index.php',
             'www/wp-config.php',

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { MANIFEST_FILE } from './manifest';
 import type { Logger, StorageFile, StorageReport, StorageRule } from './types';
 
 /**
@@ -12,7 +13,7 @@ import type { Logger, StorageFile, StorageReport, StorageRule } from './types';
 export const GITHUB_FILE_LIMIT_BYTES = 100 * 1024 * 1024;
 
 /** Root entries that belong to the repository, not to the site: never measured. */
-const REPOSITORY_FILES = new Set(['.git', '.gitignore', 'README.md']);
+const REPOSITORY_FILES = new Set(['.git', '.gitignore', 'README.md', MANIFEST_FILE]);
 
 /** How many of the largest files a report lists, besides every file over the limit. */
 const LARGEST_COUNT = 50;
