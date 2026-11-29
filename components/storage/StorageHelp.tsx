@@ -39,7 +39,9 @@ export function StorageHelp() {
                     <dd>one file, from the site&apos;s root</dd>
                     <dt className="font-mono text-xs text-foreground">error_log</dt>
                     <dd>no /: that name in any folder</dd>
-                    <dt className="font-mono text-xs text-foreground">uploads/backwpup-*/</dt>
+                    <dt className="font-mono text-xs text-foreground">
+                        wp-content/uploads/backwpup-*/
+                    </dt>
                     <dd>* stands for any characters within one folder or file name</dd>
                 </dl>
             </div>
