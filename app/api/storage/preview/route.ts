@@ -13,5 +13,5 @@ export const GET = apiHandler(async (request: Request) => {
     const siteParam = params.get('siteId');
     const siteId = siteParam === null ? undefined : parseId(siteParam);
     if (siteId === null) return jsonError(400, 'siteId: Invalid id');
-    return NextResponse.json(await previewPattern(parsed.data, siteId));
+    return NextResponse.json(await previewPattern(parsed.data, request.signal, siteId));
 });

@@ -10,8 +10,12 @@ export interface PatternPreview {
     sites: { siteId: number; domain: string; files: number; bytes: number }[];
 }
 
-/** What a pattern matches today in the local copy of every site, or of one, for the forms that add or edit a rule. Read-only. */
-export async function previewPattern(pattern: string, siteId?: number): Promise<PatternPreview> {
+/** What a pattern matches today in the local copy of every site, or of one, for the forms that add or edit a rule. Read-only. `signal` is the request's: the walks stop when the browser gave up on the answer. */
+export async function previewPattern(
+    pattern: string,
+    signal: AbortSignal,
+    siteId?: number,
+): Promise<PatternPreview> {
     const sites = await prisma.site.findMany({
         where: siteId === undefined ? {} : { id: siteId },
         select: { id: true, domain: true, repo: true, webRootPath: true },
@@ -24,6 +28,7 @@ export async function previewPattern(pattern: string, siteId?: number): Promise<
                 path.join(/*turbopackIgnore: true*/ filesDir(), site.repo),
                 site.webRootPath,
                 pattern,
+                signal,
             )),
         })),
     );

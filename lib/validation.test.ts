@@ -248,6 +248,8 @@ describe('jobsQuerySchema', () => {
     it('accepts the tabs of the history as views', () => {
         expect(jobsQuerySchema.parse({ view: 'issues' }).view).toBe('issues');
         expect(jobsQuerySchema.safeParse({ view: 'done' }).success).toBe(false);
+        // Two spellings of one filter: together one would win without saying so.
+        expect(jobsQuerySchema.safeParse({ view: 'issues', status: 'error' }).success).toBe(false);
     });
 
     it('rejects unknown statuses and oversized pages', () => {

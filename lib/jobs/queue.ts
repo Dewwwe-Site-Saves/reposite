@@ -112,6 +112,20 @@ state.events.setMaxListeners(100);
 export const events = state.events;
 
 /**
+ * Calls the listeners of an event one by one. `EventEmitter.emit` runs them inside the caller and stops at the first that throws: a log line is emitted from within the engine's logger, so a listener writing to an SSE stream whose client just left would fail the backup in the middle of a step, and a `done` listener that throws would keep the mail and the Grist push from hearing about the run.
+ */
+function emit<E extends keyof QueueEvents>(event: E, payload: QueueEvents[E][0]): void {
+    const listeners = state.events.listeners(event) as ((payload: QueueEvents[E][0]) => void)[];
+    for (const listener of listeners) {
+        try {
+            listener(payload);
+        } catch (error) {
+            console.error(`[queue] a ${event} listener threw: ${errorMessage(error)}`);
+        }
+    }
+}
+
+/**
  * Creates the `pending` Job row and returns its id. Rejects with `JobConflictError` when the site already has an active job. The check and the insert run under an in-process lock rather than a database transaction: the app is a single process, so the lock is enough, and it keeps the queue off Prisma interactive transactions on the single-connection better-sqlite3 adapter.
  */
 export async function enqueue(siteId: number, options: EnqueueOptions = {}): Promise<number> {
@@ -154,7 +168,7 @@ export async function cancel(jobId: number): Promise<boolean> {
         data: { status: 'cancelled', finishedAt: new Date(), errorMessage: 'Cancelled by user' },
     });
     if (pending.count === 1) {
-        state.events.emit('done', { jobId, status: 'cancelled' });
+        emit('done', { jobId, status: 'cancelled' });
         return true;
     }
     const job = state.running.get(jobId);
@@ -226,7 +240,7 @@ async function fillSlots(): Promise<void> {
             state.running.delete(next.id);
             continue;
         }
-        state.events.emit('status', {
+        emit('status', {
             jobId: next.id,
             status: 'running',
             startedAt: startedAt.toISOString(),
@@ -248,7 +262,7 @@ async function run(row: PendingRow, job: RunningJob): Promise<void> {
     const jobId = row.id;
     const onLog = (entry: LogEntry) => {
         job.logLines.push(entry);
-        state.events.emit('log', { jobId, entry });
+        emit('log', { jobId, entry });
     };
 
     let status: JobStatus;
@@ -294,7 +308,7 @@ async function run(row: PendingRow, job: RunningJob): Promise<void> {
         // Gone from the running set before listeners hear about it.
         state.running.delete(jobId);
     }
-    state.events.emit('done', { jobId, status });
+    emit('done', { jobId, status });
 }
 
 async function executeBackup(

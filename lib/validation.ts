@@ -261,16 +261,22 @@ export const runJobsSchema = z
 
 export type RunJobsInput = z.infer<typeof runJobsSchema>;
 
-export const jobsQuerySchema = z.object({
-    /** Backups unless asked otherwise: inventories run daily and would drown them. */
-    kind: z.enum([...JOB_KINDS, 'all']).default('backup'),
-    siteId: z.coerce.number().int().positive().optional(),
-    status: z.enum(JOB_STATUSES).optional(),
-    /** A tab of the history: `active` or `issues`, each a set of statuses. */
-    view: z.enum(Object.keys(JOB_VIEWS) as [JobView, ...JobView[]]).optional(),
-    page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce.number().int().min(1).max(100).default(20),
-});
+export const jobsQuerySchema = z
+    .object({
+        /** Backups unless asked otherwise: inventories run daily and would drown them. */
+        kind: z.enum([...JOB_KINDS, 'all']).default('backup'),
+        siteId: z.coerce.number().int().positive().optional(),
+        status: z.enum(JOB_STATUSES).optional(),
+        /** A tab of the history: `active` or `issues`, each a set of statuses. */
+        view: z.enum(Object.keys(JOB_VIEWS) as [JobView, ...JobView[]]).optional(),
+        page: z.coerce.number().int().min(1).default(1),
+        pageSize: z.coerce.number().int().min(1).max(100).default(20),
+    })
+    // Both filter on the status: together one would silently win over the other.
+    .refine((query) => !(query.status && query.view), {
+        message: 'status and view cannot be combined',
+        path: ['view'],
+    });
 
 export type JobsQuery = z.infer<typeof jobsQuerySchema>;
 

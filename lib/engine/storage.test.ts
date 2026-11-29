@@ -244,6 +244,9 @@ describe('measureLocalCopy', () => {
 });
 
 describe('matchLocalCopy', () => {
+    /** The signal of a request nobody abandons. */
+    const NEVER = new AbortController().signal;
+
     beforeEach(() => {
         writeLocal('www/wp-content/uploads/wc-logs/a.log', 'x'.repeat(10));
         writeLocal('www/wp-content/uploads/wc-logs/old/b.log', 'x'.repeat(5));
@@ -254,15 +257,32 @@ describe('matchLocalCopy', () => {
     });
 
     it('counts every file under a matching folder', async () => {
-        expect(await matchLocalCopy(localRoot, 'www', 'wp-content/uploads/wc-logs/')).toEqual({
+        expect(
+            await matchLocalCopy(localRoot, 'www', 'wp-content/uploads/wc-logs/', NEVER),
+        ).toEqual({
             files: 2,
             bytes: 15,
         });
     });
 
+    it('stops walking once the request is abandoned', async () => {
+        const controller = new AbortController();
+        controller.abort();
+        expect(await matchLocalCopy(localRoot, 'www', 'error_log', controller.signal)).toEqual({
+            files: 0,
+            bytes: 0,
+        });
+    });
+
     it('finds a bare name at any depth of the web root only', async () => {
-        expect(await matchLocalCopy(localRoot, 'www', 'error_log')).toEqual({ files: 2, bytes: 7 });
-        expect(await matchLocalCopy(localRoot, 'www', '*.sql')).toEqual({ files: 0, bytes: 0 });
+        expect(await matchLocalCopy(localRoot, 'www', 'error_log', NEVER)).toEqual({
+            files: 2,
+            bytes: 7,
+        });
+        expect(await matchLocalCopy(localRoot, 'www', '*.sql', NEVER)).toEqual({
+            files: 0,
+            bytes: 0,
+        });
     });
 
     it('never counts the files of the repository when the web root is the clone root', async () => {
@@ -270,16 +290,21 @@ describe('matchLocalCopy', () => {
         writeLocal('README.md', 'x'.repeat(20));
         writeLocal('wp-content/export.sql', 'x'.repeat(8));
         writeLocal('wp-content/README.md', 'x'.repeat(2));
-        expect(await matchLocalCopy(localRoot, '', '*.sql')).toEqual({ files: 1, bytes: 8 });
-        expect(await matchLocalCopy(localRoot, '', 'README.md')).toEqual({ files: 1, bytes: 2 });
+        expect(await matchLocalCopy(localRoot, '', '*.sql', NEVER)).toEqual({ files: 1, bytes: 8 });
+        expect(await matchLocalCopy(localRoot, '', 'README.md', NEVER)).toEqual({
+            files: 1,
+            bytes: 2,
+        });
     });
 
     it('matches nothing when the fixed folders do not exist', async () => {
-        expect(await matchLocalCopy(localRoot, 'www', 'wp-content/missing/*.zip')).toEqual({
+        expect(await matchLocalCopy(localRoot, 'www', 'wp-content/missing/*.zip', NEVER)).toEqual({
             files: 0,
             bytes: 0,
         });
-        expect(await matchLocalCopy(path.join(localRoot, 'gone'), 'www', 'error_log')).toEqual({
+        expect(
+            await matchLocalCopy(path.join(localRoot, 'gone'), 'www', 'error_log', NEVER),
+        ).toEqual({
             files: 0,
             bytes: 0,
         });

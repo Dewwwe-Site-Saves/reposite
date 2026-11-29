@@ -236,12 +236,13 @@ export interface PatternMatch {
 }
 
 /**
- * What one pattern matches in the local copy of a site today, for the preview of a rule before it is saved. A pattern anchored at the web root is only walked from its fixed folders (`wp-content/uploads/wc-logs/` reads that folder alone); a bare name walks the whole web root, minus the repository's own entries when the web root is the clone root. Unreadable entries are skipped silently: a preview is an estimate.
+ * What one pattern matches in the local copy of a site today, for the preview of a rule before it is saved. A pattern anchored at the web root is only walked from its fixed folders (`wp-content/uploads/wc-logs/` reads that folder alone); a bare name walks the whole web root, minus the repository's own entries when the web root is the clone root. Unreadable entries are skipped silently: a preview is an estimate. The walk stops when `signal` fires and returns what it had counted, which nobody reads: the form asks again at each keystroke, and a walk of every site per abandoned request would pile up on a slow disk.
  */
 export async function matchLocalCopy(
     localRoot: string,
     webRootPath: string,
     pattern: string,
+    signal: AbortSignal,
 ): Promise<PatternMatch> {
     const matcher = compilePatterns([pattern]);
     const body = pattern.endsWith('/') ? pattern.slice(0, -1) : pattern;
@@ -255,6 +256,7 @@ export async function matchLocalCopy(
     const result: PatternMatch = { files: 0, bytes: 0 };
 
     async function walk(dir: string, relDir: string, matched: boolean): Promise<void> {
+        if (signal.aborted) return;
         let entries: fs.Dirent[];
         try {
             entries = await fs.promises.readdir(dir, { withFileTypes: true });
@@ -263,6 +265,7 @@ export async function matchLocalCopy(
         }
         const pending: Promise<void>[] = [];
         for (const entry of entries) {
+            if (signal.aborted) break;
             const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
             if (!webRootPath && (relPath === '.git' || UNRULED_FILES.includes(relPath))) continue;
             const fullPath = path.join(dir, entry.name);

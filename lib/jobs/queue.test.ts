@@ -466,6 +466,34 @@ describe('subscribe', () => {
         expect(queue.events.listenerCount('done')).toBe(0);
     });
 
+    it('keeps a listener that throws away from the run and from the other listeners', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const jobId = await queue.enqueue(siteA);
+        const seen: string[] = [];
+        queue.subscribe(jobId, {
+            onLog: () => {
+                throw new Error('stream closed');
+            },
+            onDone: () => {
+                throw new Error('stream closed');
+            },
+        });
+        queue.subscribe(jobId, {
+            onLog: (entry) => seen.push(`log:${entry.msg}`),
+            onDone: (status) => seen.push(`done:${status}`),
+        });
+        await waitStarted(1);
+        releaseNext();
+        await waitDone(jobId);
+
+        expect(seen).toEqual(['log:fake run', 'done:success']);
+        expect((await prisma.job.findUniqueOrThrow({ where: { id: jobId } })).status).toBe(
+            'success',
+        );
+        expect(errors).toHaveBeenCalledWith('[queue] a log listener threw: stream closed');
+        errors.mockRestore();
+    });
+
     it('emits status with the claim time', async () => {
         const before = Date.now();
         const statuses: StatusEvent[] = [];
