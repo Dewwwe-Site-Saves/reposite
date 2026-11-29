@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     createSessionToken,
     hashPassword,
+    passwordStamp,
     safeNext,
     sessionCookieOptions,
     verifyPassword,
@@ -36,12 +37,16 @@ describe('passwords', () => {
 
 describe('session tokens', () => {
     it('round-trips the user id and role', async () => {
-        const token = await createSessionToken({ userId: 42, role: 'admin' });
-        expect(await verifySessionToken(token)).toEqual({ userId: 42, role: 'admin' });
+        const token = await createSessionToken({ userId: 42, role: 'admin', stamp: 'abc' });
+        expect(await verifySessionToken(token)).toEqual({
+            userId: 42,
+            role: 'admin',
+            stamp: 'abc',
+        });
     });
 
     it('rejects a tampered token', async () => {
-        const token = await createSessionToken({ userId: 42, role: 'admin' });
+        const token = await createSessionToken({ userId: 42, role: 'admin', stamp: 'abc' });
         const [header, payload, signature] = token.split('.');
         const forged = Buffer.from(JSON.stringify({ sub: '1', role: 'admin' })).toString(
             'base64url',
@@ -52,26 +57,30 @@ describe('session tokens', () => {
     });
 
     it('rejects a token signed with another secret', async () => {
-        const token = await createSessionToken({ userId: 42, role: 'admin' });
+        const token = await createSessionToken({ userId: 42, role: 'admin', stamp: 'abc' });
         process.env.SESSION_SECRET = 'another-secret-'.repeat(3);
         expect(await verifySessionToken(token)).toBeNull();
     });
 
     it('rejects an expired token', async () => {
-        const token = await createSessionToken({ userId: 42, role: 'admin' }, -60);
+        const token = await createSessionToken({ userId: 42, role: 'admin', stamp: 'abc' }, -60);
         expect(await verifySessionToken(token)).toBeNull();
     });
 
     it('rejects an unknown role', async () => {
-        const token = await createSessionToken({ userId: 42, role: 'root' as 'admin' });
+        const token = await createSessionToken({
+            userId: 42,
+            role: 'root' as 'admin',
+            stamp: 'abc',
+        });
         expect(await verifySessionToken(token)).toBeNull();
     });
 
     it('refuses to sign without a secret and verifies nothing', async () => {
         delete process.env.SESSION_SECRET;
-        await expect(createSessionToken({ userId: 1, role: 'admin' })).rejects.toThrow(
-            'SESSION_SECRET',
-        );
+        await expect(
+            createSessionToken({ userId: 1, role: 'admin', stamp: 'abc' }),
+        ).rejects.toThrow('SESSION_SECRET');
         expect(await verifySessionToken('a.b.c')).toBeNull();
     });
 });
@@ -116,5 +125,27 @@ describe('safeNext', () => {
         ]) {
             expect(safeNext(value)).toBe('/');
         }
+    });
+});
+
+describe('passwordStamp', () => {
+    it('is the same for one hash and differs once the password changes', async () => {
+        const first = await hashPassword('correct horse battery');
+        const second = await hashPassword('correct horse battery');
+        expect(await passwordStamp(first)).toBe(await passwordStamp(first));
+        // Same password hashed again: another salt, another hash, another stamp.
+        expect(await passwordStamp(second)).not.toBe(await passwordStamp(first));
+        expect(await passwordStamp(first)).toMatch(/^[A-Za-z0-9_-]{16}$/);
+    });
+
+    it('is required in a token: a session from before the stamp existed is not a session', async () => {
+        process.env.SESSION_SECRET = 'test-secret';
+        const { SignJWT } = await import('jose');
+        const legacy = await new SignJWT({ role: 'admin' })
+            .setProtectedHeader({ alg: 'HS256' })
+            .setSubject('42')
+            .setExpirationTime('1h')
+            .sign(new TextEncoder().encode('test-secret'));
+        expect(await verifySessionToken(legacy)).toBeNull();
     });
 });

@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { SignJWT, jwtVerify } from 'jose';
+import { SignJWT, base64url, jwtVerify } from 'jose';
 
 /**
  * Passwords and session tokens, with no database or Next.js import: the proxy verifies the cookie on every request from this module alone. Loading the user behind a session lives in `session.ts`.
@@ -20,6 +20,8 @@ const JWT_ALG = 'HS256';
 export interface SessionClaims {
     userId: number;
     role: Role;
+    /** `passwordStamp` of the hash the session was opened with. */
+    stamp: string;
 }
 
 // ============ Redirect after login ============
@@ -50,6 +52,14 @@ export function verifyPassword(password: string, hash: string): Promise<boolean>
     return bcrypt.compare(password, hash);
 }
 
+/**
+ * What a session token carries of the password it was opened with: a digest of the stored hash, compared with the current one whenever the user behind a session is loaded. A password change or a reset therefore ends every session opened before it, with no session table and nothing to remember to bump. The stored hash is salted, so the digest says nothing about the password.
+ */
+export async function passwordStamp(passwordHash: string): Promise<string> {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(passwordHash));
+    return base64url.encode(new Uint8Array(digest)).slice(0, 16);
+}
+
 // ============ Session tokens ============
 
 function secretKey(): Uint8Array {
@@ -60,13 +70,13 @@ function secretKey(): Uint8Array {
     return new TextEncoder().encode(secret);
 }
 
-/** Signed JWT carrying the user id and role. Throws when `SESSION_SECRET` is missing. */
+/** Signed JWT carrying the user id, the role and the password stamp. Throws when `SESSION_SECRET` is missing. */
 export async function createSessionToken(
     claims: SessionClaims,
     maxAgeSeconds = SESSION_MAX_AGE_S,
 ): Promise<string> {
     const now = Math.floor(Date.now() / 1000);
-    return new SignJWT({ role: claims.role })
+    return new SignJWT({ role: claims.role, pwd: claims.stamp })
         .setProtectedHeader({ alg: JWT_ALG })
         .setSubject(String(claims.userId))
         .setIssuedAt(now)
@@ -80,9 +90,11 @@ export async function verifySessionToken(token: string): Promise<SessionClaims |
         const { payload } = await jwtVerify(token, secretKey(), { algorithms: [JWT_ALG] });
         const userId = Number(payload.sub);
         const role = payload.role;
+        const stamp = payload.pwd;
         if (!Number.isInteger(userId) || userId <= 0) return null;
         if (typeof role !== 'string' || !(ROLES as readonly string[]).includes(role)) return null;
-        return { userId, role: role as Role };
+        if (typeof stamp !== 'string' || !stamp) return null;
+        return { userId, role: role as Role, stamp };
     } catch {
         return null;
     }

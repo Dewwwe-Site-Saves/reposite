@@ -2,14 +2,15 @@ import { cookies } from 'next/headers';
 import {
     SESSION_COOKIE,
     createSessionToken,
+    passwordStamp,
     sessionCookieOptions,
     verifySessionToken,
     type Role,
 } from './auth';
-import { getUser, type UserSummary } from './db';
+import { findUserById, type UserSummary } from './db';
 
 /**
- * The user behind the session cookie, for server components and route handlers. The proxy has already checked the signature; this module reads the row, so a deleted user is logged out on the next request even with a valid cookie.
+ * The user behind the session cookie, for server components and route handlers. The proxy has already checked the signature; this module reads the row, so a deleted user is logged out on the next request even with a valid cookie, and so is every session opened before the password last changed.
  */
 
 export type CurrentUser = UserSummary;
@@ -30,7 +31,10 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     if (!token) return null;
     const claims = await verifySessionToken(token);
     if (!claims) return null;
-    return getUser(claims.userId);
+    const row = await findUserById(claims.userId);
+    if (!row || claims.stamp !== (await passwordStamp(row.passwordHash))) return null;
+    const { passwordHash: _hash, ...user } = row;
+    return user;
 }
 
 export async function requireUser(): Promise<CurrentUser> {
@@ -50,9 +54,17 @@ export async function requireRole(role: Role): Promise<CurrentUser> {
     return user;
 }
 
-/** Writes the session cookie for the response being built. */
-export async function openSession(user: Pick<UserSummary, 'id' | 'role'>): Promise<void> {
-    const token = await createSessionToken({ userId: user.id, role: user.role as Role });
+/** Writes the session cookie for the response being built, bound to the password hash the user has now. */
+export async function openSession(user: {
+    id: number;
+    role: string;
+    passwordHash: string;
+}): Promise<void> {
+    const token = await createSessionToken({
+        userId: user.id,
+        role: user.role as Role,
+        stamp: await passwordStamp(user.passwordHash),
+    });
     (await cookies()).set(SESSION_COOKIE, token, sessionCookieOptions());
 }
 

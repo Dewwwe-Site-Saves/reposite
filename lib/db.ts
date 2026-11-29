@@ -59,13 +59,14 @@ export function countUsers(): Promise<number> {
     return prisma.user.count();
 }
 
-export function getUser(id: number): Promise<UserSummary | null> {
-    return prisma.user.findUnique({ where: { id }, select: userSelect });
-}
-
 /** Full row including the hash: login and password change only. */
 export function findUserByEmail(email: string): Promise<User | null> {
     return prisma.user.findUnique({ where: { email } });
+}
+
+/** Full row including the hash, for `session.ts`: a session is only as good as the password it was opened with. */
+export function findUserById(id: number): Promise<User | null> {
+    return prisma.user.findUnique({ where: { id } });
 }
 
 export function getPasswordHash(id: number): Promise<string | null> {

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { ZodError, ZodType } from 'zod';
 import { errorMessage } from './engine/cancel';
-import { AuthError } from './session';
+import { AuthError, requireUser } from './session';
 
 /** Every API error has the same shape: `{ error: string }`, plus `issues` for validation. */
 export function jsonError(
@@ -42,12 +42,16 @@ export async function parseBody<T>(
     return { data: parsed.data };
 }
 
-/** Wraps a route handler: `AuthError` becomes its status, anything else a 500 without the internal message. */
+/**
+ * Wraps a route handler: `AuthError` becomes its status, anything else a 500 without the internal message. The user behind the session is loaded before the handler runs, unless the route is `public`: the proxy only checks the signature of the cookie, which a deleted user or a session from before a password change still carries.
+ */
 export function apiHandler<Args extends unknown[]>(
     handler: (...args: Args) => Promise<Response>,
+    options: { public?: boolean } = {},
 ): (...args: Args) => Promise<Response> {
     return async (...args) => {
         try {
+            if (!options.public) await requireUser();
             return await handler(...args);
         } catch (error) {
             if (error instanceof AuthError) return jsonError(error.status, error.message);
