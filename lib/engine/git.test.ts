@@ -183,6 +183,78 @@ describe('ensureRepo / commitAndTag / push', () => {
         );
     });
 
+    it('follows the .gitignore of the clone root only, not the ones inside the site', async () => {
+        await ensureRepo(ctx, bareRepo, log);
+        const plugin = path.join(ctx.cwd, 'www/wp-content/plugins/foo');
+        fs.mkdirSync(path.join(plugin, 'vendor'), { recursive: true });
+        fs.writeFileSync(path.join(plugin, 'main.php'), '<?php');
+        fs.writeFileSync(path.join(plugin, 'vendor/autoload.php'), 'v1');
+        fs.writeFileSync(path.join(ctx.cwd, 'www/error_log'), 'noise');
+        fs.writeFileSync(path.join(ctx.cwd, '.gitignore'), '/www/**/error_log\n');
+        const first = await commitAndTag(ctx, 'Backup 1', '20260903-210509', log);
+        await push(ctx, first.tag, log);
+
+        // The plugin now ships its own .gitignore: its tracked files stay, its new ones come in.
+        fs.writeFileSync(path.join(plugin, '.gitignore'), 'vendor/\nerror_log\n');
+        fs.writeFileSync(path.join(plugin, 'vendor/new.php'), 'v2');
+        fs.writeFileSync(path.join(plugin, 'error_log'), 'noise');
+        const second = await commitAndTag(ctx, 'Backup 2', '20260903-210510', log);
+        await push(ctx, second.tag, log);
+
+        expect(bareGit('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual([
+            '.gitignore',
+            'www/wp-content/plugins/foo/.gitignore',
+            'www/wp-content/plugins/foo/main.php',
+            'www/wp-content/plugins/foo/vendor/autoload.php',
+            'www/wp-content/plugins/foo/vendor/new.php',
+        ]);
+    });
+
+    it('commits the files of a folder that was a git checkout on the host', async () => {
+        await ensureRepo(ctx, bareRepo, log);
+        const theme = path.join(ctx.cwd, 'www/wp-content/themes/custom');
+        fs.mkdirSync(theme, { recursive: true });
+        fs.writeFileSync(path.join(theme, 'style.css'), 'body {}');
+        // What a clone made before the scan skipped `.git` holds: a repository inside the site.
+        const inner = ['-C', theme, '-c', 'user.name=t', '-c', 'user.email=t@example.com'];
+        execFileSync('git', ['-C', theme, 'init', '--quiet']);
+        execFileSync('git', [...inner, 'add', '--all']);
+        execFileSync('git', [...inner, 'commit', '--quiet', '-m', 'theme']);
+        const first = await commitAndTag(ctx, 'Backup 1', '20260903-210509', log);
+        await push(ctx, first.tag, log);
+        expect(bareGit('ls-tree', '-r', 'main')).toContain('160000 commit');
+
+        // The next sync prunes the `.git` it no longer lists.
+        fs.rmSync(path.join(theme, '.git'), { recursive: true, force: true });
+        const second = await commitAndTag(ctx, 'Backup 2', '20260903-210510', log);
+        await push(ctx, second.tag, log);
+
+        expect(second.tag).toBe('20260903-210510');
+        expect(bareGit('ls-tree', '-r', '--name-only', 'main')).toBe(
+            'www/wp-content/themes/custom/style.css',
+        );
+        expect(bareGit('ls-tree', '-r', 'main')).not.toContain('160000');
+    });
+
+    it('keeps the files of the backup itself when a negation follows the rule that matches them', async () => {
+        await ensureRepo(ctx, bareRepo, log);
+        fs.mkdirSync(path.join(ctx.cwd, 'wp-content'), { recursive: true });
+        fs.writeFileSync(path.join(ctx.cwd, 'db.sql'), 'dump');
+        fs.writeFileSync(path.join(ctx.cwd, 'wp-content/export.sql'), 'export');
+        const first = await commitAndTag(ctx, 'Backup 1', '20260903-210509', log);
+        await push(ctx, first.tag, log);
+
+        // The block of a site whose web root is the clone root, with a `*.sql` rule.
+        fs.writeFileSync(path.join(ctx.cwd, '.gitignore'), '/**/*.sql\n!/db.sql\n!/.gitignore\n');
+        const second = await commitAndTag(ctx, 'Backup 2', '20260903-210510', log);
+        await push(ctx, second.tag, log);
+
+        expect(bareGit('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual([
+            '.gitignore',
+            'db.sql',
+        ]);
+    });
+
     it('re-clones when the folder exists without .git', async () => {
         fs.mkdirSync(ctx.cwd, { recursive: true });
         fs.writeFileSync(path.join(ctx.cwd, 'junk.txt'), 'x');

@@ -155,6 +155,8 @@ export interface CommitResult {
 
 /**
  * Stages everything and commits with `tag` when the tree changed. With a clean tree no commit and no tag are created, so a run that downloaded nothing leaves no empty snapshot. Tracked files the `.gitignore` now lists leave the index first: `add --all` never drops a tracked file by itself, so a new rule or a file grown over GitHub's limit would otherwise keep being committed. They stay on disk and in the earlier snapshots.
+ *
+ * Only the `.gitignore` at the clone root decides what a snapshot leaves out. One shipped inside the site (a plugin's, a theme's) is content to back up, not a rule of the repository: what it would hide from `add --all` is staged by force, and it never untracks anything.
  */
 export async function commitAndTag(
     ctx: GitContext,
@@ -163,7 +165,9 @@ export async function commitAndTag(
     log: Logger,
 ): Promise<CommitResult> {
     await untrackIgnored(ctx, log);
+    await untrackEmbeddedRepositories(ctx, log);
     await git(['add', '--all'], ctx);
+    await addIgnoredInsideSite(ctx, log);
     const status = await git(['status', '--porcelain'], ctx);
     if (status.trim() === '') {
         log.info('Nothing to commit');
@@ -177,23 +181,61 @@ export async function commitAndTag(
     return { commitSha, tag: uniqueTag };
 }
 
-/** Paths per `git rm` call, well under any command line limit. */
-const UNTRACK_BATCH = 200;
+/** Paths per `git rm` or `git add` call, well under any command line limit. */
+const PATH_BATCH = 200;
 
-/** Removes from the index the tracked files that match the `.gitignore`, keeping them on disk. */
-async function untrackIgnored(ctx: GitContext, log: Logger): Promise<void> {
-    const listed = await git(
-        ['ls-files', '-z', '--cached', '--ignored', '--exclude-standard'],
-        ctx,
-    );
-    const paths = listed.split('\0').filter(Boolean);
-    if (paths.length === 0) return;
-    for (let start = 0; start < paths.length; start += UNTRACK_BATCH) {
-        // `:(literal)`: a file name is never read as a glob.
-        const batch = paths.slice(start, start + UNTRACK_BATCH).map((p) => `:(literal)${p}`);
-        await git(['rm', '--cached', '--quiet', '--', ...batch], ctx);
+/** `ls-files` option that applies the `.gitignore` at the clone root and no other. */
+const ROOT_IGNORE = '--exclude-from=.gitignore';
+
+function hasRootIgnore(ctx: GitContext): boolean {
+    // turbopackIgnore: see `ensureRepo`.
+    return fs.existsSync(path.join(/*turbopackIgnore: true*/ ctx.cwd, '.gitignore'));
+}
+
+async function listFiles(ctx: GitContext, args: string[]): Promise<string[]> {
+    return (await git(['ls-files', '-z', ...args], ctx)).split('\0').filter(Boolean);
+}
+
+/** Runs `command` over `paths` in batches. `:(literal)`: a file name is never read as a glob. */
+async function inBatches(ctx: GitContext, command: string[], paths: string[]): Promise<void> {
+    for (let start = 0; start < paths.length; start += PATH_BATCH) {
+        const batch = paths.slice(start, start + PATH_BATCH).map((p) => `:(literal)${p}`);
+        await git([...command, '--', ...batch], ctx);
     }
+}
+
+/** Removes from the index the tracked files that match the `.gitignore` of the clone root, keeping them on disk. */
+async function untrackIgnored(ctx: GitContext, log: Logger): Promise<void> {
+    if (!hasRootIgnore(ctx)) return;
+    const paths = await listFiles(ctx, ['--cached', '--ignored', ROOT_IGNORE]);
+    if (paths.length === 0) return;
+    await inBatches(ctx, ['rm', '--cached', '--quiet'], paths);
     log.info(`No longer tracked, now kept out of GitHub: ${paths.length} files`);
+}
+
+/**
+ * Drops the submodule entries from the index. A folder of the site that held a `.git` was committed as one (an entry without a single file), and `add --all` keeps it even once the `.git` is gone: with the entry removed, the files of the folder are staged like any other.
+ */
+async function untrackEmbeddedRepositories(ctx: GitContext, log: Logger): Promise<void> {
+    const links = (await listFiles(ctx, ['--stage']))
+        .filter((line) => line.startsWith('160000 '))
+        .map((line) => line.slice(line.indexOf('\t') + 1));
+    if (links.length === 0) return;
+    await inBatches(ctx, ['rm', '--cached', '--quiet'], links);
+    log.info(`Committed as empty submodules so far, now as their files: ${links.join(', ')}`);
+}
+
+/** Stages the files that only a `.gitignore` inside the site (or the machine's own excludes) kept out of `add --all`. */
+async function addIgnoredInsideSite(ctx: GitContext, log: Logger): Promise<void> {
+    const ignored = await listFiles(ctx, ['--others', '--ignored', '--exclude-standard']);
+    if (ignored.length === 0) return;
+    const byRoot = new Set(
+        hasRootIgnore(ctx) ? await listFiles(ctx, ['--others', '--ignored', ROOT_IGNORE]) : [],
+    );
+    const paths = ignored.filter((p) => !byRoot.has(p));
+    if (paths.length === 0) return;
+    await inBatches(ctx, ['add', '--force'], paths);
+    log.info(`Added despite a .gitignore inside the site: ${paths.length} files`);
 }
 
 /** `tag`, or `tag-2`, `tag-3`... when a snapshot already took that name (two runs within a second). */
