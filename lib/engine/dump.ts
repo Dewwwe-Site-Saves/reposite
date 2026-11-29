@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RunCancelledError, errorMessage, throwIfAborted } from './cancel';
 import type { RemoteClient } from './remote/client';
-import { remoteRootFile } from './remote';
-import { DUMP_SCRIPT_NAME, TOKEN_FILE_NAME, isSafePath } from './sync';
+import { remoteRootDir, remoteRootFile } from './remote';
+import { DUMP_SCRIPT_NAME, TOKEN_FILE_NAME, isRemoteDump, isSafePath } from './sync';
 import type { Logger, SiteConfig } from './types';
 
 /** Stable name inside the clone, so the dump has a diffable history. */
@@ -28,7 +28,6 @@ const SQL_MARKERS = [
     'CREATE TABLE',
     'INSERT INTO',
 ];
-const REMOTE_DUMP_NAME = /^db_[A-Za-z0-9_-]+\.sql$/;
 
 export class DumpError extends Error {
     constructor(message: string) {
@@ -57,6 +56,7 @@ export async function dumpDatabase(
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const script = fs.readFileSync(DUMP_SCRIPT_PATH);
     let remoteDump: string | null = null;
+    let triggered = false;
 
     try {
         log.info('Uploading dump script...');
@@ -65,6 +65,7 @@ export async function dumpDatabase(
         throwIfAborted(signal);
 
         log.info('Triggering database dump...');
+        triggered = true;
         const fileName = await triggerDump(site.domain, token, signal);
         remoteDump = remoteRootFile(site, fileName);
 
@@ -75,15 +76,37 @@ export async function dumpDatabase(
         log.info(`Dump validated: ${fileName} (${Math.round(sizeBytes / 1024)} KB)`);
         return { sizeBytes };
     } finally {
-        // The script deletes itself and the token file once the token is accepted; these
-        // removals only matter when the HTTP call never reached it.
-        for (const remotePath of [
-            remoteDump,
-            remoteRootFile(site, DUMP_SCRIPT_NAME),
-            remoteRootFile(site, TOKEN_FILE_NAME),
-        ]) {
-            if (remotePath) await client.remove(remotePath).catch(() => undefined);
+        // The script deletes itself and the token file once the token is accepted: these removals only matter when the HTTP call never reached it, and fail silently otherwise.
+        for (const name of [DUMP_SCRIPT_NAME, TOKEN_FILE_NAME]) {
+            await client.remove(remoteRootFile(site, name)).catch(() => undefined);
         }
+        if (triggered) await removeRemoteDump(site, client, remoteDump, log);
+    }
+}
+
+/**
+ * Takes the dump off the web root: the file the helper named or, when the request ended without a name (a timeout while mysqldump was still writing, a response lost on the way), any dump of the helper's exact shape found there. A failure is a warning and never the outcome of the run, but it is said: that file is the whole database, served to whoever has its URL until the next run clears it. A dump the helper finishes after this point stays for that next run too.
+ */
+async function removeRemoteDump(
+    site: SiteConfig,
+    client: RemoteClient,
+    remoteDump: string | null,
+    log: Logger,
+): Promise<void> {
+    try {
+        if (remoteDump) {
+            await client.remove(remoteDump);
+            return;
+        }
+        for (const entry of await client.list(remoteRootDir(site))) {
+            if (entry.type !== 'file' || !isRemoteDump(path.posix.basename(entry.path))) continue;
+            log.info(`Removing ${entry.path}, left by the dump request`);
+            await client.remove(entry.path);
+        }
+    } catch (error) {
+        log.warn(
+            `Could not remove the dump from the host (${errorMessage(error)}): it stays on the web root until the next run clears it`,
+        );
     }
 }
 
@@ -131,7 +154,8 @@ async function triggerDump(domain: string, token: string, signal?: AbortSignal):
         const detail = [payload?.code, payload?.message].filter(Boolean).join(': ');
         throw new DumpError(`Dump failed (HTTP ${response.status})${detail ? `: ${detail}` : ''}`);
     }
-    if (!REMOTE_DUMP_NAME.test(payload.file) || !isSafePath(payload.file)) {
+    // The exact shape the helper gives a dump and nothing looser: this name is downloaded, then deleted from the live host.
+    if (!isRemoteDump(payload.file) || !isSafePath(payload.file)) {
         throw new DumpError(
             `Dump endpoint returned an unexpected file name: ${payload.file.slice(0, 100)}`,
         );

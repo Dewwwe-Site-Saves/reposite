@@ -95,15 +95,19 @@ describe('dumpDatabase', () => {
             expect(remote.files.get('/www/dewwwe-backup.php')?.content.toString()).toContain(
                 '<?php',
             );
-            remote.put('/www/db_wp_abcd1234.sql', SQL);
-            return json(200, { status: 'ok', file: 'db_wp_abcd1234.sql', size: SQL.length });
+            remote.put('/www/db_wp_0123456789abcdef.sql', SQL);
+            return json(200, {
+                status: 'ok',
+                file: 'db_wp_0123456789abcdef.sql',
+                size: SQL.length,
+            });
         });
 
         const result = await dumpDatabase(site, remote.client(), localPath, log);
         expect(fetchMock).toHaveBeenCalledOnce();
         expect(result.sizeBytes).toBe(SQL.length);
         expect(fs.readFileSync(localPath, 'utf8')).toBe(SQL);
-        expect(remote.has('/www/db_wp_abcd1234.sql')).toBe(false);
+        expect(remote.has('/www/db_wp_0123456789abcdef.sql')).toBe(false);
         expect(remote.has('/www/dewwwe-backup.php')).toBe(false);
         expect(remote.has('/www/.dewwwe-backup-token')).toBe(false);
     });
@@ -145,10 +149,10 @@ describe('dumpDatabase', () => {
 
     it('accepts a mariadb-dump header, whose first table comes after the first kilobyte', async () => {
         stubEndpoint(() => {
-            remote.put('/www/db_wp_abcd1234.sql', MARIADB_SQL);
+            remote.put('/www/db_wp_0123456789abcdef.sql', MARIADB_SQL);
             return json(200, {
                 status: 'ok',
-                file: 'db_wp_abcd1234.sql',
+                file: 'db_wp_0123456789abcdef.sql',
                 size: MARIADB_SQL.length,
             });
         });
@@ -160,21 +164,21 @@ describe('dumpDatabase', () => {
     it('rejects a dump that is not SQL, quotes its first line and removes it from the remote', async () => {
         stubEndpoint(() => {
             remote.put(
-                '/www/db_wp_abcd1234.sql',
+                '/www/db_wp_0123456789abcdef.sql',
                 `<br /><b>Warning</b>: out of memory\n${'x'.repeat(10_000)}`,
             );
-            return json(200, { status: 'ok', file: 'db_wp_abcd1234.sql' });
+            return json(200, { status: 'ok', file: 'db_wp_0123456789abcdef.sql' });
         });
         await expect(dumpDatabase(site, remote.client(), localPath, log)).rejects.toThrow(
             'does not look like SQL, it starts with "<br /><b>Warning</b>: out of memory"',
         );
-        expect(remote.has('/www/db_wp_abcd1234.sql')).toBe(false);
+        expect(remote.has('/www/db_wp_0123456789abcdef.sql')).toBe(false);
     });
 
     it('rejects a too small dump', async () => {
         stubEndpoint(() => {
-            remote.put('/www/db_wp_abcd1234.sql', 'CREATE TABLE t (id int);');
-            return json(200, { status: 'ok', file: 'db_wp_abcd1234.sql' });
+            remote.put('/www/db_wp_0123456789abcdef.sql', 'CREATE TABLE t (id int);');
+            return json(200, { status: 'ok', file: 'db_wp_0123456789abcdef.sql' });
         });
         await expect(dumpDatabase(site, remote.client(), localPath, log)).rejects.toThrow(
             'too small',
@@ -185,6 +189,46 @@ describe('dumpDatabase', () => {
         stubEndpoint(() => json(200, { status: 'ok', file: '../wp-config.php' }));
         await expect(dumpDatabase(site, remote.client(), localPath, log)).rejects.toThrow(
             'unexpected file name',
+        );
+    });
+
+    it('refuses a name that is not the shape the helper gives a dump', async () => {
+        remote.put('/www/db_export.sql', SQL);
+        stubEndpoint(() => json(200, { status: 'ok', file: 'db_export.sql' }));
+        await expect(dumpDatabase(site, remote.client(), localPath, log)).rejects.toThrow(
+            'unexpected file name',
+        );
+        expect(remote.has('/www/db_export.sql')).toBe(true);
+    });
+
+    it('removes the dump the helper wrote when the request ends without naming it', async () => {
+        remote.put('/www/db_export.sql', 'kept: a file of the site');
+        stubEndpoint(() => {
+            remote.put('/www/db_wp_0123456789abcdef.sql', SQL);
+            throw new TypeError('fetch failed');
+        });
+        await expect(dumpDatabase(site, remote.client(), localPath, log)).rejects.toThrow(
+            'Dump request failed: fetch failed',
+        );
+        expect(remote.has('/www/db_wp_0123456789abcdef.sql')).toBe(false);
+        expect(remote.has('/www/db_export.sql')).toBe(true);
+    });
+
+    it('warns when the dump cannot be removed from the host', async () => {
+        stubEndpoint(() => {
+            remote.put('/www/db_wp_0123456789abcdef.sql', SQL);
+            return json(200, { status: 'ok', file: 'db_wp_0123456789abcdef.sql' });
+        });
+        const client = remote.client();
+        const run = createLogger('[test]');
+        await dumpDatabase(
+            site,
+            { ...client, remove: () => Promise.reject(new Error('Connection closed')) },
+            localPath,
+            run,
+        );
+        expect(run.text()).toContain(
+            'Could not remove the dump from the host (Connection closed): it stays on the web root until the next run clears it',
         );
     });
 

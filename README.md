@@ -165,7 +165,7 @@ Every site with scheduled backups is scheduled with node-cron, on its own cron e
 - SharePoint, Grist, release and inventory errors are non-blocking (backup is still considered successful)
 - A failed inventory run leaves the previous inventory of the site in place
 - Git errors are reported, the backup is marked as error
-- On dump failure, remote files (PHP, token) are cleaned up
+- On dump failure, remote files (PHP, token) are cleaned up, and so is a dump the script wrote without getting to name it (request timed out, response lost). A dump that could not be removed is a warning in the log: the next run clears it
 - Runs interrupted by a restart are marked as error at next boot
 
 ## Debug
