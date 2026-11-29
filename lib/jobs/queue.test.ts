@@ -758,6 +758,16 @@ describe('storage', () => {
         await prisma.job.create({
             data: { siteId: siteA, status: 'error', finishedAt: new Date() },
         });
+        // A cancelled run that measured a partial copy is not a reference.
+        await prisma.job.create({
+            data: {
+                siteId: siteA,
+                status: 'cancelled',
+                finishedAt: new Date(now - day),
+                localCopyFiles: 2,
+                localCopyBytes: 300,
+            },
+        });
 
         expect((await getSiteStorage(siteA)).stats).toMatchObject({
             localCopyBytes: 2000,

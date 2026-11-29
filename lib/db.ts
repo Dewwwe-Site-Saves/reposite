@@ -518,7 +518,7 @@ export interface SiteGlobalRuleView extends StorageRuleView {
     appliesHere: boolean;
 }
 
-/** Sizes of the local copy as measured by backups, for the stat cards. Downloaded files only. */
+/** Sizes of the local copy as measured by successful backups, for the stat cards. Downloaded files only. */
 export interface StorageStats {
     measuredAt: Date;
     localCopyFiles: number;
@@ -548,7 +548,13 @@ export async function getSiteStorage(siteId: number): Promise<SiteStorageView> {
         prisma.storageRuleOverride.findMany({ where: { siteId }, select: { ruleId: true } }),
         prisma.siteLargeFile.findMany({ where: { siteId }, orderBy: { sizeBytes: 'desc' } }),
         prisma.job.findMany({
-            where: { siteId, localCopyBytes: { not: null }, finishedAt: { not: null } },
+            // Successful backups only: a cancelled or failed run may have measured a partial copy.
+            where: {
+                siteId,
+                status: 'success',
+                localCopyBytes: { not: null },
+                finishedAt: { not: null },
+            },
             orderBy: { finishedAt: 'desc' },
             take: 2,
         }),
@@ -560,6 +566,7 @@ export async function getSiteStorage(siteId: number): Promise<SiteStorageView> {
         const monthAgo = await prisma.job.findFirst({
             where: {
                 siteId,
+                status: 'success',
                 localCopyBytes: { not: null },
                 finishedAt: { lte: new Date(latest.finishedAt.getTime() - 30 * DAY_MS) },
             },
