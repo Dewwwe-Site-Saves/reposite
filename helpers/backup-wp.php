@@ -94,7 +94,8 @@ $dumpPath = __DIR__ . '/' . $dumpFile;
 putenv('MYSQL_PWD=' . DB_PASSWORD);
 $cmd = 'mysqldump --host=' . escapeshellarg($host) . $connection
     . ' --user=' . escapeshellarg(DB_USER)
-    . ' --single-transaction --quick --no-tablespaces'
+    // --skip-dump-date: without it the footer dates every dump, so an unchanged database still makes a commit.
+    . ' --single-transaction --quick --no-tablespaces --skip-dump-date'
     . ' --result-file=' . escapeshellarg($dumpPath)
     . ' ' . escapeshellarg(DB_NAME) . ' 2>&1';
 exec($cmd, $output, $exitCode);
