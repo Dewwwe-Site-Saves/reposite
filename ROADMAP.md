@@ -14,6 +14,7 @@ Everything below is code that exists and is covered by tests, but has not yet be
 - [ ] Grist, push: a removed plugin gets `Status` `removed` and `RemovedAt` (the in-place version update and the day without write were seen working on 2026-11-29)
 - [ ] Grist, failure: with the server unreachable, the run still succeeds, the Sync status card names the failing site, and the next job of that site clears it
 - [ ] Storage, first deployment: the boot log says 14 default storage rules were added; the first backup of each site commits the managed `.gitignore` block and `.reposite-manifest`, the next one downloads nothing for an unchanged site; the Storage tab and the Large files page show the figures of that backup
+- [ ] Snapshots, first backup after the fix: a site with a plugin or theme that ships its own `.gitignore` logs "Added despite a .gitignore inside the site: N files" once and commits them (a larger snapshot than usual, then nothing); a site with a folder deployed by `git clone` logs "Skipped …/.git/: git metadata", and a folder committed as an empty submodule so far comes back as its files
 - [ ] Storage, file over 100 MB: the run succeeds with a warning naming the file, the file is in the `.gitignore` block and not in the repository, the Large files page flags it
 - [ ] Grist, deletion: deleting a site empties its `RepositeUrl` and nothing else
 

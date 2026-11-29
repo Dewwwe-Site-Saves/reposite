@@ -107,7 +107,7 @@ The API key must reach Grist itself. Behind a login proxy (Authelia, Authentik..
 The app runs the following steps for each site:
 
 1. **Git clone or fetch** the backup repo and reset it on the remote default branch
-2. **Cleanup leftover artifacts** — removes old SQL dumps, tokens and PHP scripts left by previous runs on the remote server
+2. **Cleanup leftover artifacts** — removes the SQL dumps, tokens and PHP scripts left by previous runs on the remote server, recognised by the exact names the app gives them (`db_<database>_<16 hex>.sql` for a dump): a file of the site is never deleted
 3. **Token authentication** — generates a unique token, uploads its hash via FTP/SFTP
 4. **Database dump** — uploads `backup-wp.php` to the site, triggers it via HTTPS with the token in a header. The PHP script self-deletes after execution
 5. **Dump download & validation** — downloads the SQL file right away to `db.sql` at the root of the repo, verifies it is not empty and contains valid SQL, deletes it from the remote server
@@ -136,11 +136,13 @@ By default, backups run in **incremental** mode:
 - Compares size and modification date of each remote file with what they were at the last backup, recorded in a `.reposite-manifest` file committed with each snapshot: any copy of the repository (a fresh clone, a second machine) downloads only what changed on the site
 - Only downloads new or modified files
 - Deletes local files that no longer exist on the remote (skipped if part of the remote listing failed)
+- Writes each download next to its destination and renames it once complete: a transfer that fails leaves the copy of the previous backup untouched, is named in the run log and is tried again at the next run
+- Leaves out git metadata found on the site (the `.git` folder of a theme deployed by `git clone`): the files of such a folder are backed up like any other
 - FTP scanning uses a pool of 5 parallel connections for faster listing
 - Skips what is regenerable or foreign to the site, without even listing it: archives left by backup plugins (UpdraftPlus, All-in-One WP Migration, Duplicator, BackWPup, WPvivid), page caches (WP Rocket, W3 Total Cache, LiteSpeed, Divi), update leftovers, `debug.log` and `error_log`. Excluded entries are named in the run log.
-- Keeps any file over GitHub's 100 MB limit out of the repository instead of failing the push: it stays in the local copy on the Reposite server (latest version only, no history) and the run log warns about it. The `.gitignore` of each repository has a block rewritten at every backup that lists what the snapshots lack and why; lines written by hand outside that block are kept.
+- Keeps any file over GitHub's 100 MB limit out of the repository instead of failing the push: it stays in the local copy on the Reposite server (latest version only, no history) and the run log warns about it. The `.gitignore` of each repository has a block rewritten at every backup that lists what the snapshots lack and why; lines written by hand outside that block are kept. Only that `.gitignore`, at the root of the repository, decides what a snapshot leaves out: one shipped inside the site (a plugin's, a theme's) is backed up as a file and hides nothing.
 
-The "Full download" option clears the local tree and downloads every file again. It refuses to run when part of the remote listing failed, so a partial snapshot never replaces a complete one.
+The "Full download" option clears the local tree and downloads every file again. It fails without committing when part of the remote listing failed or a file could not be downloaded, so a partial snapshot never replaces a complete one.
 
 ## Inventory
 
