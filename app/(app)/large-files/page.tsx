@@ -7,8 +7,13 @@ import {
     StorageStats,
     type StatCard,
 } from '@/components/storage/StorageStats';
-import { getStorageOverview, listAllLargeFiles, type StorageOverview } from '@/lib/db';
-import { fromWebRoot } from '@/lib/engine/patterns';
+import {
+    getStorageOverview,
+    getStorageRules,
+    listAllLargeFiles,
+    type StorageOverview,
+} from '@/lib/db';
+import { compileRuleActions, fromWebRoot } from '@/lib/engine/patterns';
 import { formatSize } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
@@ -46,6 +51,16 @@ function statCards(overview: StorageOverview): StatCard[] {
 export default async function LargeFilesPage() {
     const [overview, files] = await Promise.all([getStorageOverview(), listAllLargeFiles()]);
     const overLimit = files.filter((file) => file.overLimit);
+    // The rules a backup of each listed site would apply, to tell the files one already takes in.
+    const siteIds = [...new Set(files.map((file) => file.site.id))];
+    const actionFor = new Map(
+        await Promise.all(
+            siteIds.map(
+                async (siteId) =>
+                    [siteId, compileRuleActions(await getStorageRules(siteId))] as const,
+            ),
+        ),
+    );
 
     const rows = files.map((file) => {
         const webPath = fromWebRoot(file.path, file.site.webRootPath);
@@ -60,6 +75,7 @@ export default async function LargeFilesPage() {
             exclude: webPath
                 ? { siteId: file.site.id, domain: file.site.domain, path: webPath }
                 : undefined,
+            rule: webPath ? (actionFor.get(file.site.id)?.(webPath) ?? null) : null,
         };
     });
 

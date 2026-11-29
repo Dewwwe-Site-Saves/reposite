@@ -16,7 +16,7 @@ export interface ExcludeTarget {
 }
 
 /**
- * "Exclude…" on a large file: what (the file or its folder), the action, where (its site or every site), then one rule added at once. It applies from the next backup, so the file stays listed until then.
+ * "Exclude…" on a large file: what (the file or its folder), the action, where (its site or every site), then one rule added at once. It applies from the next backup, so the file stays listed until then: the table shows the waiting rule in place of this button once the page has the rule.
  */
 export function ExcludeMenu({ target }: { target: ExcludeTarget }) {
     const router = useRouter();

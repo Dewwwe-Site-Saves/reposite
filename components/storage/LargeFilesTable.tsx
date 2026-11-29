@@ -10,6 +10,7 @@ import {
     TableRow,
 } from '@/components/ui/table';
 import { ExcludeMenu, type ExcludeTarget } from '@/components/storage/ExcludeMenu';
+import type { StorageActionId } from '@/lib/constants';
 import { formatSize } from '@/lib/format';
 
 export interface LargeFileRow {
@@ -24,6 +25,32 @@ export interface LargeFileRow {
     domain?: string;
     /** What a rule would be made from; omitted for a file outside the web root (the dump). */
     exclude?: ExcludeTarget;
+    /** The action of the rule in effect that takes the file in, when one does. */
+    rule?: StorageActionId | null;
+}
+
+/** What a rule holds for a file and the last backup did not apply: the list shows that backup, a rule only counts from the next one. Null once the two agree. */
+function pendingLabel(row: LargeFileRow): string | null {
+    if (row.rule === 'exclude') return 'EXCLUDED FROM NEXT BACKUP';
+    if (row.rule === 'localOnly' && !row.localOnly) return 'OFF GITHUB FROM NEXT BACKUP';
+    return null;
+}
+
+/** The last cell of a row: the rule waiting for the next backup when there is one, since a second rule on the same file would only be refused, "Exclude…" otherwise. */
+function ExcludeCell({ row }: { row: LargeFileRow }) {
+    const pending = pendingLabel(row);
+    if (pending) {
+        return (
+            <Badge
+                variant="outline"
+                className="text-muted-foreground"
+                title="A rule already takes this file in. The list shows the last backup: the rule applies from the next one."
+            >
+                {pending}
+            </Badge>
+        );
+    }
+    return row.exclude ? <ExcludeMenu target={row.exclude} /> : null;
 }
 
 /** The largest files, biggest first, each with a bar scaled on the first one. */
@@ -92,7 +119,7 @@ export function LargeFilesTable({ rows }: { rows: LargeFileRow[] }) {
                             </TableCell>
                             {withExclude && (
                                 <TableCell className="text-right">
-                                    {row.exclude && <ExcludeMenu target={row.exclude} />}
+                                    <ExcludeCell row={row} />
                                 </TableCell>
                             )}
                         </TableRow>

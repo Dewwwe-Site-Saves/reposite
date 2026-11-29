@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contentCoveredBy, fromWebRoot, patternsForFile } from './patterns';
+import { compileRuleActions, contentCoveredBy, fromWebRoot, patternsForFile } from './patterns';
 import { DEFAULT_STORAGE_RULES } from './storage';
 
 describe('contentCoveredBy', () => {
@@ -27,6 +27,35 @@ describe('contentCoveredBy', () => {
         for (const rule of DEFAULT_STORAGE_RULES) {
             expect(contentCoveredBy(rule.pattern), rule.pattern).toBeNull();
         }
+    });
+});
+
+describe('compileRuleActions', () => {
+    const actionFor = compileRuleActions([
+        { pattern: 'wp-content/uploads/videos/', action: 'localOnly' },
+        { pattern: '*.zip', action: 'exclude' },
+        { pattern: 'wp-content/cache/', action: 'exclude' },
+        { pattern: 'wp-content/uploads/big.mp4', action: 'localOnly' },
+    ]);
+
+    it('names the action of the rule that takes the file in', () => {
+        expect(actionFor('wp-content/uploads/big.mp4')).toBe('localOnly');
+        expect(actionFor('wp-content/plugins/plugin/archive.zip')).toBe('exclude');
+    });
+
+    it('follows a folder rule down to its files', () => {
+        expect(actionFor('wp-content/cache/page/index.html')).toBe('exclude');
+        expect(actionFor('wp-content/uploads/videos/2026/clip.mp4')).toBe('localOnly');
+    });
+
+    it('lets exclude win when both actions reach the file', () => {
+        expect(actionFor('wp-content/uploads/videos/pack.zip')).toBe('exclude');
+    });
+
+    it('answers null for a file no rule reaches', () => {
+        expect(actionFor('wp-content/uploads/2026/photo.jpg')).toBeNull();
+        expect(actionFor('wp-content/uploads/videos')).toBeNull();
+        expect(compileRuleActions([])('index.php')).toBeNull();
     });
 });
 

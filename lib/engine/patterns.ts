@@ -2,6 +2,8 @@
  * Storage rule patterns, without any I/O so that the browser can use them too (the warning under a path field). Syntax: relative to the web root, a pattern containing `/` is anchored there, a bare name matches at any depth, a trailing `/` matches directories only, `*` matches within one path segment.
  */
 
+import type { StorageAction, StorageRule } from './types';
+
 /** `relPath` is relative to the web root, without leading slash. */
 export type PathMatcher = (relPath: string, isDir: boolean) => boolean;
 
@@ -28,6 +30,22 @@ function covers(matcher: PathMatcher, relPath: string): boolean {
         if (matcher(segments.slice(0, depth).join('/'), true)) return true;
     }
     return matcher(relPath, false);
+}
+
+/**
+ * What a set of rules does with a file, by its path from the web root: the action of the rule that takes it in, itself or one of its folders, null when none does. `exclude` wins over `localOnly`, as in a run, where a file that is not downloaded has nothing left to keep out of GitHub.
+ */
+export function compileRuleActions(
+    rules: readonly StorageRule[],
+): (relPath: string) => StorageAction | null {
+    const matcherFor = (action: StorageAction) =>
+        compilePatterns(rules.filter((rule) => rule.action === action).map((rule) => rule.pattern));
+    const exclude = matcherFor('exclude');
+    const localOnly = matcherFor('localOnly');
+    return (relPath) => {
+        if (covers(exclude, relPath)) return 'exclude';
+        return covers(localOnly, relPath) ? 'localOnly' : null;
+    };
 }
 
 /** A typical file of each part of a site that is its content, not something it rebuilds. */

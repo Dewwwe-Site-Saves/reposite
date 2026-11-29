@@ -9,8 +9,8 @@ import {
     StorageStats,
     type StatCard,
 } from '@/components/storage/StorageStats';
-import { getSite, getSiteStorage, type StorageStats as Stats } from '@/lib/db';
-import { fromWebRoot } from '@/lib/engine/patterns';
+import { getSite, getSiteStorage, getStorageRules, type StorageStats as Stats } from '@/lib/db';
+import { compileRuleActions, fromWebRoot } from '@/lib/engine/patterns';
 import { formatSize } from '@/lib/format';
 import { parseId } from '@/lib/validation';
 
@@ -49,21 +49,27 @@ function statCards(stats: Stats): StatCard[] {
     ];
 }
 
-function excludeTarget(
-    site: { id: number; domain: string; webRootPath: string },
-    clonePath: string,
-) {
-    const path = fromWebRoot(clonePath, site.webRootPath);
-    return path ? { siteId: site.id, domain: site.domain, path } : undefined;
-}
-
 /** Storage tab: what the local copy of the site holds, and the rules that shape it. */
 export default async function SiteStoragePage({ params }: { params: Promise<{ id: string }> }) {
     const id = parseId((await params).id);
     const site = id ? await getSite(id) : null;
     if (!site) notFound();
 
-    const storage = await getSiteStorage(site.id);
+    const [storage, rules] = await Promise.all([getSiteStorage(site.id), getStorageRules(site.id)]);
+    const actionFor = compileRuleActions(rules);
+    const rows = storage.largeFiles.map((file) => {
+        const webPath = fromWebRoot(file.path, site.webRootPath);
+        return {
+            key: String(file.id),
+            path: webPath ?? file.path,
+            sizeBytes: file.sizeBytes,
+            localOnly: file.localOnly,
+            overLimit: file.overLimit,
+            changed: file.changed,
+            exclude: webPath ? { siteId: site.id, domain: site.domain, path: webPath } : undefined,
+            rule: webPath ? actionFor(webPath) : null,
+        };
+    });
 
     return (
         <div className="space-y-4">
@@ -85,19 +91,7 @@ export default async function SiteStoragePage({ params }: { params: Promise<{ id
                             )}
                         </p>
                     </div>
-                    {storage.largeFiles.length > 0 && (
-                        <LargeFilesTable
-                            rows={storage.largeFiles.map((file) => ({
-                                key: String(file.id),
-                                path: fromWebRoot(file.path, site.webRootPath) ?? file.path,
-                                exclude: excludeTarget(site, file.path),
-                                sizeBytes: file.sizeBytes,
-                                localOnly: file.localOnly,
-                                overLimit: file.overLimit,
-                                changed: file.changed,
-                            }))}
-                        />
-                    )}
+                    {rows.length > 0 && <LargeFilesTable rows={rows} />}
                 </section>
 
                 <SiteStorageRules
