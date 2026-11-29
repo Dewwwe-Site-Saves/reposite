@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MANIFEST_FILE } from './manifest';
-import { compilePatterns, type PathMatcher } from './patterns';
+import { compilePatterns, fromWebRoot, type PathMatcher } from './patterns';
 import type { Logger, StorageFile, StorageReport, StorageRule } from './types';
 
 /**
@@ -17,6 +17,9 @@ export const GITHUB_FILE_LIMIT_BYTES = 100 * 1024 * 1024;
 
 /** Root entries that belong to the repository, not to the site: never measured. */
 const REPOSITORY_FILES = new Set(['.git', '.gitignore', 'README.md', MANIFEST_FILE]);
+
+/** Files at the clone root that no rule may reach: with an empty web root they sit among the site's files, and a bare-name pattern (`*.sql`) would match them. */
+const UNRULED_FILES = ['db.sql', '.gitignore', 'README.md', MANIFEST_FILE];
 
 /** How many of the largest files a report lists, besides every file over the limit. */
 const LARGEST_COUNT = 50;
@@ -159,7 +162,6 @@ export async function measureLocalCopy(
 ): Promise<StorageReport> {
     const files: StorageFile[] = [];
     const unreadable: string[] = [];
-    const webPrefix = webRootPath ? `${webRootPath}/` : '';
 
     /** `relDir` is relative to the clone root, '' for the root itself. */
     async function walk(dir: string, relDir: string, inheritedLocal: boolean): Promise<void> {
@@ -176,13 +178,12 @@ export async function measureLocalCopy(
             if (relDir === '' && REPOSITORY_FILES.has(entry.name)) continue;
             const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
             const fullPath = path.join(dir, entry.name);
-            const fromWebRoot = webRootRelative(relPath, webPrefix);
+            const sitePath = fromWebRoot(relPath, webRootPath);
             if (entry.isDirectory()) {
-                const matched = fromWebRoot !== null && localOnly(fromWebRoot, true);
+                const matched = sitePath !== null && localOnly(sitePath, true);
                 await walk(fullPath, relPath, inheritedLocal || matched);
             } else if (entry.isFile()) {
-                const ruled =
-                    inheritedLocal || (fromWebRoot !== null && localOnly(fromWebRoot, false));
+                const ruled = inheritedLocal || (sitePath !== null && localOnly(sitePath, false));
                 pending.push(
                     fs.promises.stat(fullPath).then(
                         ({ size }) => {
@@ -235,7 +236,7 @@ export interface PatternMatch {
 }
 
 /**
- * What one pattern matches in the local copy of a site today, for the preview of a rule before it is saved. A pattern anchored at the web root is only walked from its fixed folders (`wp-content/uploads/wc-logs/` reads that folder alone); a bare name walks the whole web root. Unreadable entries are skipped silently: a preview is an estimate.
+ * What one pattern matches in the local copy of a site today, for the preview of a rule before it is saved. A pattern anchored at the web root is only walked from its fixed folders (`wp-content/uploads/wc-logs/` reads that folder alone); a bare name walks the whole web root, minus the repository's own entries when the web root is the clone root. Unreadable entries are skipped silently: a preview is an estimate.
  */
 export async function matchLocalCopy(
     localRoot: string,
@@ -263,6 +264,7 @@ export async function matchLocalCopy(
         const pending: Promise<void>[] = [];
         for (const entry of entries) {
             const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+            if (!webRootPath && (relPath === '.git' || UNRULED_FILES.includes(relPath))) continue;
             const fullPath = path.join(dir, entry.name);
             if (entry.isDirectory()) {
                 await walk(fullPath, relPath, matched || matcher(relPath, true));
@@ -285,12 +287,6 @@ export async function matchLocalCopy(
     return result;
 }
 
-/** Path from the web root, or null for a path outside it (the dump, the README). */
-function webRootRelative(relPath: string, webPrefix: string): string | null {
-    if (!webPrefix) return relPath;
-    return relPath.startsWith(webPrefix) ? relPath.slice(webPrefix.length) : null;
-}
-
 function sum(files: StorageFile[]): number {
     return files.reduce((total, file) => total + file.sizeBytes, 0);
 }
@@ -302,7 +298,7 @@ export const MANAGED_BEGIN =
 export const MANAGED_END = '# <<< Managed by Reposite';
 
 /**
- * The managed block of the clone's `.gitignore`. Both kinds of rules are written: an `exclude` rule has no effect on git (its paths are never on disk), it is listed so that the repository says everything its snapshots lack. Patterns are rewritten from the web root to the clone root (`webRootPath` differs per site), files over the limit are listed one by one.
+ * The managed block of the clone's `.gitignore`. Both kinds of rules are written: an `exclude` rule has no effect on git (its paths are never on disk), it is listed so that the repository says everything its snapshots lack. Patterns are rewritten from the web root to the clone root (`webRootPath` differs per site), files over the limit are listed one by one. With an empty web root the rules are followed by negations for the repository's own files, which a bare-name pattern would otherwise take out of the snapshots; the files over the limit come last, so a dump too large to push still stays out.
  */
 export function renderManagedBlock(
     webRootPath: string,
@@ -322,6 +318,12 @@ export function renderManagedBlock(
         'Downloaded, kept out of GitHub: in the local copy on the Reposite server only',
         patternsFor(rules, 'localOnly').map((pattern) => toGitignorePattern(webRootPath, pattern)),
     );
+    if (!webRootPath && rules.length > 0) {
+        section(
+            'Files of the backup itself: no rule applies to them',
+            UNRULED_FILES.map((name) => `!/${escapeGlob(name, true)}`),
+        );
+    }
     section(
         "Over GitHub's 100 MB limit: in the local copy on the Reposite server only",
         overLimit.map((relPath) => `/${escapeGlob(relPath, true)}`),

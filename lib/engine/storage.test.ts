@@ -128,6 +128,25 @@ describe('renderManagedBlock', () => {
 
     it('leaves out the empty sections', () => {
         expect(renderManagedBlock('www', [], [])).toBe(`${MANAGED_BEGIN}\n${MANAGED_END}`);
+        expect(renderManagedBlock('', [], [])).toBe(`${MANAGED_BEGIN}\n${MANAGED_END}`);
+    });
+
+    it('takes the files of the backup itself back from the rules when the web root is the clone root', () => {
+        const rules: StorageRule[] = [{ pattern: '*.sql', action: 'exclude' }];
+        expect(renderManagedBlock('', rules, ['db.sql']).split('\n')).toEqual([
+            MANAGED_BEGIN,
+            '# Not downloaded: not part of any snapshot',
+            '/**/*.sql',
+            '# Files of the backup itself: no rule applies to them',
+            '!/db.sql',
+            '!/.gitignore',
+            '!/README.md',
+            '!/.reposite-manifest',
+            // After the negations: a dump GitHub would refuse still stays out.
+            "# Over GitHub's 100 MB limit: in the local copy on the Reposite server only",
+            '/db.sql',
+            MANAGED_END,
+        ]);
     });
 });
 
@@ -244,6 +263,15 @@ describe('matchLocalCopy', () => {
     it('finds a bare name at any depth of the web root only', async () => {
         expect(await matchLocalCopy(localRoot, 'www', 'error_log')).toEqual({ files: 2, bytes: 7 });
         expect(await matchLocalCopy(localRoot, 'www', '*.sql')).toEqual({ files: 0, bytes: 0 });
+    });
+
+    it('never counts the files of the repository when the web root is the clone root', async () => {
+        writeLocal('.git/objects/pack/old.sql', 'x'.repeat(50));
+        writeLocal('README.md', 'x'.repeat(20));
+        writeLocal('wp-content/export.sql', 'x'.repeat(8));
+        writeLocal('wp-content/README.md', 'x'.repeat(2));
+        expect(await matchLocalCopy(localRoot, '', '*.sql')).toEqual({ files: 1, bytes: 8 });
+        expect(await matchLocalCopy(localRoot, '', 'README.md')).toEqual({ files: 1, bytes: 2 });
     });
 
     it('matches nothing when the fixed folders do not exist', async () => {

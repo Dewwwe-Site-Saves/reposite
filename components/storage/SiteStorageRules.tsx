@@ -57,6 +57,23 @@ export function SiteStorageRules({
     const dirty = JSON.stringify(form) !== JSON.stringify(persisted);
     const stored = new Map(persisted.rules.map((rule) => [rule.key, JSON.stringify(rule)]));
 
+    // The server sends the rules again at every refresh of the page, and "Exclude…" on a large file adds one from outside this form. The save sends the list whole, so a rule the form never heard of would be deleted by it. Without unsaved edits the form follows the server; with some, it only takes in the rules it lacks.
+    const [received, setReceived] = useState({ rules, globalRules });
+    if (received.rules !== rules || received.globalRules !== globalRules) {
+        setReceived({ rules, globalRules });
+        const next = toForm(rules, globalRules);
+        if (!dirty) {
+            setPersisted(next);
+            setForm(next);
+        } else {
+            const added = next.rules.filter((rule) => !stored.has(rule.key));
+            if (added.length > 0) {
+                setPersisted((current) => ({ ...current, rules: [...current.rules, ...added] }));
+                setForm((current) => ({ ...current, rules: [...current.rules, ...added] }));
+            }
+        }
+    }
+
     function changeRule(next: FormRule) {
         setForm((current) => ({
             ...current,

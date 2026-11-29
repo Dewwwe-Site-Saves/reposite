@@ -594,7 +594,7 @@ describe('storage', () => {
         await prisma.storageRuleOverride.deleteMany();
     });
 
-    it('passes the rules to the engine and stores the report, whatever the outcome', async () => {
+    it('passes the rules to the engine and stores the report of a successful backup', async () => {
         await prisma.storageRule.create({
             data: { pattern: 'wp-content/cache/', action: 'exclude' },
         });
@@ -608,7 +608,6 @@ describe('storage', () => {
                 changed: false,
             },
         });
-        engine.outcome = 'error';
         engine.storage = {
             totalFiles: 15572,
             totalBytes: 3_100_000_000,
@@ -638,7 +637,7 @@ describe('storage', () => {
             { pattern: 'wp-content/cache/', action: 'exclude' },
         ]);
         releaseNext();
-        expect((await waitDone(id)).status).toBe('error');
+        expect((await waitDone(id)).status).toBe('success');
 
         const row = await prisma.job.findUniqueOrThrow({ where: { id } });
         expect(row).toMatchObject({
@@ -655,6 +654,47 @@ describe('storage', () => {
             ['www/wp-content/uploads/hero.mp4', 221_000_000, true],
             ['db.sql', 66_000_000, false],
         ]);
+    });
+
+    it('keeps the list of the last successful backup when a run fails after the sync', async () => {
+        await prisma.siteLargeFile.create({
+            data: {
+                siteId: siteA,
+                path: 'www/kept.zip',
+                sizeBytes: 5,
+                localOnly: false,
+                overLimit: false,
+                changed: false,
+            },
+        });
+        engine.outcome = 'error';
+        engine.storage = {
+            totalFiles: 2,
+            totalBytes: 30,
+            localOnlyFiles: 0,
+            localOnlyBytes: 0,
+            largest: [
+                {
+                    path: 'www/new.zip',
+                    sizeBytes: 20,
+                    localOnly: false,
+                    overLimit: false,
+                    changed: true,
+                },
+            ],
+        };
+        const id = await queue.enqueue(siteA);
+        await waitStarted(1);
+        releaseNext();
+        expect((await waitDone(id)).status).toBe('error');
+
+        // The totals stay on the row of the run, the pages only read those of successful ones.
+        expect(await prisma.job.findUniqueOrThrow({ where: { id } })).toMatchObject({
+            localCopyFiles: 2,
+            localCopyBytes: 30,
+        });
+        const files = await prisma.siteLargeFile.findMany({ where: { siteId: siteA } });
+        expect(files.map((file) => file.path)).toEqual(['www/kept.zip']);
     });
 
     it('leaves the large files alone when a run stopped before the sync', async () => {

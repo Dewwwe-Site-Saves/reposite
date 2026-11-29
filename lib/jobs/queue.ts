@@ -283,7 +283,10 @@ async function run(row: PendingRow, job: RunningJob): Promise<void> {
         if (execution.inventory) {
             await storeInventory(row.siteId, execution.inventory, execution.final.finishedAt);
         }
-        if (execution.storage) await storeLargeFiles(row.siteId, execution.storage);
+        // Successful backups only, like the stats the pages show next to the list (`getSiteStats`): the list of a failed run would sit under the date and the totals of another backup.
+        if (execution.storage && status === 'success') {
+            await storeLargeFiles(row.siteId, execution.storage);
+        }
     } catch (error) {
         status = 'error';
         console.error(`[queue] job ${jobId}: ${errorMessage(error)}`);
@@ -332,7 +335,7 @@ async function executeBackup(
             log: result.log,
             ...(result.storage && storageColumns(result.storage)),
         },
-        // Whatever the outcome: the inventory and the storage report were read from files the sync had just completed, a push that fails afterwards does not make them wrong.
+        // Whatever the outcome: the inventory and the storage report were read from files the sync had just completed, a push that fails afterwards does not make them wrong. The totals stay on the row of a failed run; its list of large files is not stored (see `run`).
         inventory: result.inventory,
         storage: result.storage,
     };
