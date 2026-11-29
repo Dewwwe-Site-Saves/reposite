@@ -86,7 +86,15 @@ vi.mock('../engine/inventory', () => ({
 
 const { prisma, dataDir, cleanup } = await setupTestDatabase();
 const { encrypt } = await import('../crypto');
-const { getSettings, getStorageRules, listActiveJobs, seedStorageRules } = await import('../db');
+const {
+    getSettings,
+    getStorageRules,
+    listActiveJobs,
+    listGlobalStorageRules,
+    saveGlobalStorageRules,
+    seedStorageRules,
+    StorageRuleError,
+} = await import('../db');
 const { DEFAULT_STORAGE_RULES } = await import('../engine/storage');
 const queue = await import('./queue');
 
@@ -504,6 +512,48 @@ describe('storage', () => {
         });
         expect(cache).toMatchObject({ pattern: 'wp-content/cache/pages/', enabled: false });
         expect(await prisma.storageRule.count()).toBe(DEFAULT_STORAGE_RULES.length);
+    });
+
+    it('saves the rules for every site as a whole, and refuses to delete a default one', async () => {
+        await seedStorageRules();
+        const listed = await listGlobalStorageRules();
+        const cache = listed.find((rule) => rule.default?.pattern === 'wp-content/cache/')!;
+        expect(cache).toMatchObject({ enabled: true, category: 'Caches' });
+
+        const inputs = listed.map(({ default: _seed, ...rule }) => rule);
+        const saved = await saveGlobalStorageRules([
+            ...inputs.map((rule) =>
+                rule.id === cache.id ? { ...rule, pattern: 'wp-content/cache/pages/' } : rule,
+            ),
+            {
+                pattern: 'wp-content/uploads/wc-logs/',
+                action: 'exclude',
+                description: 'WooCommerce logs',
+                category: 'Logs and update leftovers',
+                enabled: true,
+            },
+        ]);
+        expect(saved).toHaveLength(DEFAULT_STORAGE_RULES.length + 1);
+        const edited = saved.find((rule) => rule.id === cache.id)!;
+        // Edited, still known as the default it came from.
+        expect(edited.pattern).toBe('wp-content/cache/pages/');
+        expect(edited.default?.pattern).toBe('wp-content/cache/');
+
+        const added = saved.at(-1)!;
+        const withoutAdded = saved
+            .filter((rule) => rule.id !== added.id)
+            .map(({ default: _seed, ...rule }) => rule);
+        expect(await saveGlobalStorageRules(withoutAdded)).toHaveLength(
+            DEFAULT_STORAGE_RULES.length,
+        );
+
+        await expect(
+            saveGlobalStorageRules(withoutAdded.filter((rule) => rule.id !== cache.id)),
+        ).rejects.toBeInstanceOf(StorageRuleError);
+        await expect(
+            saveGlobalStorageRules([{ ...withoutAdded[0]!, id: 999999 }]),
+        ).rejects.toBeInstanceOf(StorageRuleError);
+        expect(await listGlobalStorageRules()).toHaveLength(DEFAULT_STORAGE_RULES.length);
     });
 
     it('resolves the rules of a site: global ones on and not switched off there, then its own', async () => {

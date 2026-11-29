@@ -4,7 +4,7 @@ import type { Job, Settings, Site, SiteComponent, User } from './generated/prism
 import type { Role } from './auth';
 import { decrypt, encrypt } from './crypto';
 import { DEFAULT_AUTHOR_NAME } from './engine/git';
-import { DEFAULT_STORAGE_RULES } from './engine/storage';
+import { DEFAULT_STORAGE_RULES, type DefaultStorageRule } from './engine/storage';
 import type { CmsId, Component, Inventory } from './engine/inventory/types';
 import type { GristConfig, SiteSnapshot } from './grist/sync';
 import type { ComponentRow } from './inventory';
@@ -32,6 +32,7 @@ import type {
     SiteCreateInput,
     SiteUpdateInput,
     SmtpSecurity,
+    StorageRuleInput,
 } from './validation';
 
 // ============ Users ============
@@ -388,6 +389,113 @@ export async function getStorageRules(siteId: number): Promise<StorageRule[]> {
         select: { pattern: true, action: true },
     });
     return rows.map((row) => ({ pattern: row.pattern, action: row.action as StorageAction }));
+}
+
+/** What a default rule looked like when it shipped, for "Reset to default" and the Modified badge. */
+export type StorageRuleDefault = Pick<
+    DefaultStorageRule,
+    'pattern' | 'action' | 'description' | 'category'
+>;
+
+/** A rule as the Storage section shows it. */
+export interface StorageRuleView {
+    id: number;
+    pattern: string;
+    action: StorageAction;
+    description: string | null;
+    category: string | null;
+    enabled: boolean;
+    /** Set for a seeded rule, even once edited; null for a rule added by hand. */
+    default: StorageRuleDefault | null;
+}
+
+const DEFAULTS_BY_KEY = new Map(DEFAULT_STORAGE_RULES.map((rule) => [rule.key, rule]));
+
+function toStorageRuleView(row: {
+    id: number;
+    pattern: string;
+    action: string;
+    description: string | null;
+    category: string | null;
+    enabled: boolean;
+    defaultKey: string | null;
+}): StorageRuleView {
+    const seed = row.defaultKey ? DEFAULTS_BY_KEY.get(row.defaultKey) : undefined;
+    return {
+        id: row.id,
+        pattern: row.pattern,
+        action: row.action as StorageAction,
+        description: row.description,
+        category: row.category,
+        enabled: row.enabled,
+        default: seed
+            ? {
+                  pattern: seed.pattern,
+                  action: seed.action,
+                  description: seed.description,
+                  category: seed.category,
+              }
+            : null,
+    };
+}
+
+/** The rules for every site, in the order they were added. */
+export async function listGlobalStorageRules(): Promise<StorageRuleView[]> {
+    const rows = await prisma.storageRule.findMany({
+        where: { siteId: null },
+        orderBy: { id: 'asc' },
+    });
+    return rows.map(toStorageRuleView);
+}
+
+export function countGlobalStorageRules(): Promise<number> {
+    return prisma.storageRule.count({ where: { siteId: null } });
+}
+
+/** A change to the rules that is refused as a whole, with a message for the form. */
+export class StorageRuleError extends Error {}
+
+/**
+ * Replaces the rules for every site with `rules`, in one batch: a rule with an `id` is updated, one without is added, an existing rule left out is deleted. A default rule cannot be deleted, only switched off: the seed at the next start would bring it back.
+ */
+export async function saveGlobalStorageRules(
+    rules: StorageRuleInput[],
+): Promise<StorageRuleView[]> {
+    const existing = await prisma.storageRule.findMany({
+        where: { siteId: null },
+        select: { id: true, pattern: true, defaultKey: true },
+    });
+    const byId = new Map(existing.map((rule) => [rule.id, rule]));
+    const kept = new Set<number>();
+    for (const rule of rules) {
+        if (rule.id === undefined) continue;
+        if (!byId.has(rule.id)) throw new StorageRuleError(`Rule ${rule.id} no longer exists`);
+        kept.add(rule.id);
+    }
+    const removed = existing.filter((rule) => !kept.has(rule.id));
+    const removedDefault = removed.find((rule) => rule.defaultKey);
+    if (removedDefault) {
+        throw new StorageRuleError(
+            `${removedDefault.pattern} is a default rule: switch it off instead of deleting it`,
+        );
+    }
+
+    const fields = (rule: StorageRuleInput) => ({
+        pattern: rule.pattern,
+        action: rule.action,
+        description: rule.description,
+        category: rule.category,
+        enabled: rule.enabled,
+    });
+    await prisma.$transaction([
+        prisma.storageRule.deleteMany({ where: { id: { in: removed.map((rule) => rule.id) } } }),
+        ...rules.map((rule) =>
+            rule.id === undefined
+                ? prisma.storageRule.create({ data: fields(rule) })
+                : prisma.storageRule.update({ where: { id: rule.id }, data: fields(rule) }),
+        ),
+    ]);
+    return listGlobalStorageRules();
 }
 
 /** The report's totals, as columns of the job that measured them. */

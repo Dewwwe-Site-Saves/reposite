@@ -9,12 +9,15 @@ export const JOB_STATUSES = ['pending', 'running', 'success', 'error', 'cancelle
 export const TRIGGER_TYPES = ['manual', 'scheduled'] as const;
 /** How the SMTP connection is secured: implicit TLS (465), STARTTLS upgrade (587), or nothing. */
 export const SMTP_SECURITIES = ['tls', 'starttls', 'none'] as const;
+/** What a storage rule does with the paths it matches: never download them, or keep them out of GitHub. Mirrors `StorageAction` of the engine. */
+export const STORAGE_ACTIONS = ['exclude', 'localOnly'] as const;
 
 export type Protocol = (typeof PROTOCOLS)[number];
 export type JobKind = (typeof JOB_KINDS)[number];
 export type JobStatus = (typeof JOB_STATUSES)[number];
 export type TriggerType = (typeof TRIGGER_TYPES)[number];
 export type SmtpSecurity = (typeof SMTP_SECURITIES)[number];
+export type StorageActionId = (typeof STORAGE_ACTIONS)[number];
 
 /** Statuses of a job that is still in the queue or executing. */
 export const ACTIVE_STATUSES = ['pending', 'running'] as const satisfies readonly JobStatus[];

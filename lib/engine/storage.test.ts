@@ -10,6 +10,7 @@ import {
     GITHUB_FILE_LIMIT_BYTES,
     MANAGED_BEGIN,
     MANAGED_END,
+    matchLocalCopy,
     measureLocalCopy,
     renderManagedBlock,
     replaceManagedBlock,
@@ -219,6 +220,40 @@ describe('measureLocalCopy', () => {
             localOnlyFiles: 0,
             localOnlyBytes: 0,
             largest: [],
+        });
+    });
+});
+
+describe('matchLocalCopy', () => {
+    beforeEach(() => {
+        writeLocal('www/wp-content/uploads/wc-logs/a.log', 'x'.repeat(10));
+        writeLocal('www/wp-content/uploads/wc-logs/old/b.log', 'x'.repeat(5));
+        writeLocal('www/wp-content/uploads/photo.jpg', 'x'.repeat(100));
+        writeLocal('www/error_log', 'x'.repeat(3));
+        writeLocal('www/wp-admin/error_log', 'x'.repeat(4));
+        writeLocal('db.sql', 'x'.repeat(1000));
+    });
+
+    it('counts every file under a matching folder', async () => {
+        expect(await matchLocalCopy(localRoot, 'www', 'wp-content/uploads/wc-logs/')).toEqual({
+            files: 2,
+            bytes: 15,
+        });
+    });
+
+    it('finds a bare name at any depth of the web root only', async () => {
+        expect(await matchLocalCopy(localRoot, 'www', 'error_log')).toEqual({ files: 2, bytes: 7 });
+        expect(await matchLocalCopy(localRoot, 'www', '*.sql')).toEqual({ files: 0, bytes: 0 });
+    });
+
+    it('matches nothing when the fixed folders do not exist', async () => {
+        expect(await matchLocalCopy(localRoot, 'www', 'wp-content/missing/*.zip')).toEqual({
+            files: 0,
+            bytes: 0,
+        });
+        expect(await matchLocalCopy(path.join(localRoot, 'gone'), 'www', 'error_log')).toEqual({
+            files: 0,
+            bytes: 0,
         });
     });
 });

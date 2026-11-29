@@ -7,7 +7,9 @@ import {
     PROTOCOLS,
     SECRET_MASK,
     SMTP_SECURITIES,
+    STORAGE_ACTIONS,
 } from './constants';
+import type { StorageAction } from './engine/types';
 
 // The constants live in `constants.ts` (browser-safe); re-exported so server code keeps one import.
 export {
@@ -300,6 +302,59 @@ export const changePasswordSchema = z
         message: 'Passwords do not match',
         path: ['passwordConfirmation'],
     });
+
+// ============ Storage ============
+
+// The engine's matcher and the `.gitignore` translation agree on this subset only: a leading `/` would never match a path relative to the web root, `**` means any depth to git but one segment to the engine.
+export const storagePatternSchema = z
+    .string()
+    .trim()
+    .min(1, 'Required')
+    .max(500, 'At most 500 characters')
+    .refine(
+        (value) => !value.startsWith('/'),
+        'Write the path from the web root, without a leading /',
+    )
+    .refine((value) => !value.includes('**'), '** is not supported: * stays within one folder name')
+    .refine((value) => !value.includes('\\'), 'Separate folders with /')
+    .refine((value) => !/[\x00-\x1f]/.test(value), 'No control character')
+    .refine(
+        (value) =>
+            !value
+                .replace(/\/$/, '')
+                .split('/')
+                .some((segment) => segment === '' || segment === '.' || segment === '..'),
+        'No empty, . or .. folder name',
+    );
+
+const storageRuleSchema = z.object({
+    /** An existing rule; omitted for a rule added in the form. */
+    id: z.number().int().positive().optional(),
+    pattern: storagePatternSchema,
+    action: z.enum(STORAGE_ACTIONS satisfies readonly StorageAction[]),
+    description: optionalText,
+    category: optionalText,
+    enabled: z.boolean(),
+});
+
+/** The rules for every site, sent whole by the Storage section: a rule left out is deleted. */
+export const globalStorageRulesSchema = z
+    .object({ rules: z.array(storageRuleSchema).max(500) })
+    .superRefine(({ rules }, ctx) => {
+        const seen = new Set<string>();
+        rules.forEach((rule, index) => {
+            if (seen.has(rule.pattern)) {
+                ctx.addIssue({
+                    code: 'custom',
+                    path: ['rules', index, 'pattern'],
+                    message: `${rule.pattern} is listed twice`,
+                });
+            }
+            seen.add(rule.pattern);
+        });
+    });
+
+export type StorageRuleInput = z.infer<typeof storageRuleSchema>;
 
 // ============ Helpers ============
 

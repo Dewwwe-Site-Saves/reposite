@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MANIFEST_FILE } from './manifest';
+import { compilePatterns, type PathMatcher } from './patterns';
 import type { Logger, StorageFile, StorageReport, StorageRule } from './types';
 
 /**
@@ -8,6 +9,8 @@ import type { Logger, StorageFile, StorageReport, StorageRule } from './types';
  *
  * A rule is a path pattern relative to the web root with gitignore-like semantics: a pattern containing `/` is anchored at the web root, a bare name matches at any depth, a trailing `/` matches directories only, `*` matches within one path segment. Its action says which step leaves the path out: `exclude` at the scan (never downloaded, so not in the local copy, not on GitHub, not in any snapshot), `localOnly` at the commit (downloaded into the local copy, written to the `.gitignore` of the clone). Any file over GitHub's limit is kept out of GitHub whatever the rules say, since the push would be refused.
  */
+
+export { compilePatterns, type PathMatcher } from './patterns';
 
 /** GitHub refuses a push that carries a file over 100 MiB. */
 export const GITHUB_FILE_LIMIT_BYTES = 100 * 1024 * 1024;
@@ -134,25 +137,6 @@ export const DEFAULT_EXCLUDES: readonly string[] = DEFAULT_STORAGE_RULES.filter(
     (rule) => rule.action === 'exclude',
 ).map((rule) => rule.pattern);
 
-/** `relPath` is relative to the web root, without leading slash. */
-export type PathMatcher = (relPath: string, isDir: boolean) => boolean;
-
-/** Compiles patterns (syntax above) into one matcher. A directory-only pattern matches the directory itself, not the files under it: callers that walk a tree carry the match down. */
-export function compilePatterns(patterns: readonly string[]): PathMatcher {
-    const rules = patterns.map((pattern) => {
-        const dirOnly = pattern.endsWith('/');
-        const body = dirOnly ? pattern.slice(0, -1) : pattern;
-        const anchor = body.includes('/') ? '^' : '(^|/)';
-        const source = body
-            .split('*')
-            .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-            .join('[^/]*');
-        return { dirOnly, regex: new RegExp(`${anchor}${source}$`) };
-    });
-    return (relPath, isDir) =>
-        rules.some((rule) => (isDir || !rule.dirOnly) && rule.regex.test(relPath));
-}
-
 export function patternsFor(
     rules: readonly StorageRule[],
     action: StorageRule['action'],
@@ -243,6 +227,62 @@ export async function measureLocalCopy(
         localOnlyBytes: sum(kept),
         largest,
     };
+}
+
+export interface PatternMatch {
+    files: number;
+    bytes: number;
+}
+
+/**
+ * What one pattern matches in the local copy of a site today, for the preview of a rule before it is saved. A pattern anchored at the web root is only walked from its fixed folders (`wp-content/uploads/wc-logs/` reads that folder alone); a bare name walks the whole web root. Unreadable entries are skipped silently: a preview is an estimate.
+ */
+export async function matchLocalCopy(
+    localRoot: string,
+    webRootPath: string,
+    pattern: string,
+): Promise<PatternMatch> {
+    const matcher = compilePatterns([pattern]);
+    const body = pattern.endsWith('/') ? pattern.slice(0, -1) : pattern;
+    const fixed: string[] = [];
+    if (body.includes('/')) {
+        for (const segment of body.split('/').slice(0, -1)) {
+            if (segment.includes('*')) break;
+            fixed.push(segment);
+        }
+    }
+    const result: PatternMatch = { files: 0, bytes: 0 };
+
+    async function walk(dir: string, relDir: string, matched: boolean): Promise<void> {
+        let entries: fs.Dirent[];
+        try {
+            entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        } catch {
+            return;
+        }
+        const pending: Promise<void>[] = [];
+        for (const entry of entries) {
+            const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+            const fullPath = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                await walk(fullPath, relPath, matched || matcher(relPath, true));
+            } else if (entry.isFile() && (matched || matcher(relPath, false))) {
+                pending.push(
+                    fs.promises.stat(fullPath).then(
+                        ({ size }) => {
+                            result.files++;
+                            result.bytes += size;
+                        },
+                        () => undefined,
+                    ),
+                );
+            }
+        }
+        await Promise.all(pending);
+    }
+
+    await walk(path.join(localRoot, webRootPath, ...fixed), fixed.join('/'), false);
+    return result;
 }
 
 /** Path from the web root, or null for a path outside it (the dump, the README). */

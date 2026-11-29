@@ -3,6 +3,7 @@ import {
     jobsQuerySchema,
     cronSchema,
     domainSchema,
+    globalStorageRulesSchema,
     parseId,
     recipientsSchema,
     repoNameSchema,
@@ -11,6 +12,7 @@ import {
     settingsSchema,
     siteCreateSchema,
     siteUpdateSchema,
+    storagePatternSchema,
     webRootPathSchema,
 } from './validation';
 
@@ -278,5 +280,57 @@ describe('parseId', () => {
         for (const value of ['0', '-1', '1.5', 'abc', '', 'NaN']) {
             expect(parseId(value), value).toBeNull();
         }
+    });
+});
+
+describe('storagePatternSchema', () => {
+    it('accepts the syntax the engine and git agree on', () => {
+        for (const value of [
+            'wp-content/cache/',
+            'error_log',
+            '*.mp4',
+            'wp-content/uploads/backwpup-*/',
+            'wp-content/uploads/my file [1].pdf',
+        ]) {
+            expect(storagePatternSchema.safeParse(value).success, value).toBe(true);
+        }
+        expect(storagePatternSchema.parse('  wp-content/cache/  ')).toBe('wp-content/cache/');
+    });
+
+    it('refuses what one side would read differently, or nothing at all', () => {
+        for (const value of [
+            '',
+            '   ',
+            '/wp-content/cache/',
+            'wp-content/**/big/',
+            'wp-content\\cache',
+            'wp-content//cache',
+            'wp-content/../wp-config.php',
+            './error_log',
+            'wp-content/a\nb',
+        ]) {
+            expect(storagePatternSchema.safeParse(value).success, value).toBe(false);
+        }
+    });
+});
+
+describe('globalStorageRulesSchema', () => {
+    const rule = { pattern: 'wp-content/cache/', action: 'exclude', enabled: true };
+
+    it('defaults the optional texts to null and refuses a pattern listed twice', () => {
+        expect(globalStorageRulesSchema.parse({ rules: [rule] }).rules[0]).toEqual({
+            ...rule,
+            description: null,
+            category: null,
+        });
+        const twice = globalStorageRulesSchema.safeParse({ rules: [rule, { ...rule, id: 3 }] });
+        expect(twice.success).toBe(false);
+        expect(twice.error?.issues[0]?.path).toEqual(['rules', 1, 'pattern']);
+    });
+
+    it('refuses an unknown action', () => {
+        expect(
+            globalStorageRulesSchema.safeParse({ rules: [{ ...rule, action: 'skip' }] }).success,
+        ).toBe(false);
     });
 });
