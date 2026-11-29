@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     createSessionToken,
     hashPassword,
+    safeNext,
     sessionCookieOptions,
     verifyPassword,
     verifySessionToken,
@@ -93,5 +94,27 @@ describe('sessionCookieOptions', () => {
             secure: false,
             path: '/',
         });
+    });
+});
+
+describe('safeNext', () => {
+    it('keeps a path of this host with its query and fragment', () => {
+        expect(safeNext('/sites/3/storage')).toBe('/sites/3/storage');
+        expect(safeNext('/history?view=issues&page=2#top')).toBe('/history?view=issues&page=2#top');
+    });
+
+    it('falls back to the home page for anything that leaves the host', () => {
+        for (const value of [
+            undefined,
+            '',
+            'https://evil.example/',
+            '//evil.example',
+            '/\\evil.example',
+            '/\t/evil.example',
+            '/\n/evil.example',
+            'sites',
+        ]) {
+            expect(safeNext(value)).toBe('/');
+        }
     });
 });

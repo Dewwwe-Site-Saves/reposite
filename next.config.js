@@ -12,6 +12,8 @@ const nextConfig = {
         'ssh2-sftp-client',
     ],
     poweredByHeader: false,
+    // `next dev` logs every request: the status poll of `JobStatusProvider` (every 3 s per open tab) would bury everything else.
+    logging: { incomingRequests: { ignore: [/^\/api\/status$/] } },
     // Baseline hardening on every response, whatever the reverse proxy in front adds. A Content-Security-Policy is left out: Next injects inline scripts, which needs nonces and a pass of its own.
     async headers() {
         return [

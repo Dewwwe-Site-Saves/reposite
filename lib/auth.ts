@@ -22,6 +22,24 @@ export interface SessionClaims {
     role: Role;
 }
 
+// ============ Redirect after login ============
+
+/** Any origin would do: it only gives a relative value something to resolve against. */
+const LOCAL_ORIGIN = 'http://local.invalid';
+
+/**
+ * The `next=` parameter of the login page as a path on this host, `/` for anything else. The value comes from the URL, so it is resolved the way a browser would rather than matched against a pattern: `//host`, `/\host` and `/<tab>/host` (a browser drops tabs and line breaks) all leave the origin.
+ */
+export function safeNext(value: string | undefined): string {
+    if (!value?.startsWith('/')) return '/';
+    try {
+        const url = new URL(value, LOCAL_ORIGIN);
+        return url.origin === LOCAL_ORIGIN ? `${url.pathname}${url.search}${url.hash}` : '/';
+    } catch {
+        return '/';
+    }
+}
+
 // ============ Passwords ============
 
 export function hashPassword(password: string): Promise<string> {
