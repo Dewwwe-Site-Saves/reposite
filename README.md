@@ -54,7 +54,7 @@ The Notifications section of Settings has an SMTP block (host, port, TLS / START
 
 ### Storage
 
-The Storage section of Settings lists the rules every backup applies, grouped by category, with a filter. A rule is a path from the web root (`wp-content/cache/` a folder, `error_log` that name in any folder, `*` within one name) and one of two actions: **Don't download** (never fetched: faster backups, not in any snapshot) or **Don't push to GitHub** (fetched into the local copy on the Reposite server, left out of the repository, latest version only). The defaults (archives of other backup plugins, caches, update leftovers, logs) can be edited or switched off, not deleted, and "Restore defaults" brings them back as shipped. Adding or editing a rule shows what its path matches in the local copies today. Any file over GitHub's 100 MB limit is kept out of GitHub whatever the rules say. The Storage tab of a site shows what its local copy holds (size, what is not on GitHub, growth since the previous backup and over 30 days), its largest files as the last backup saw them, its own rules, and a switch to turn a rule of Settings off for that site alone. The Large files page of the sidebar lists the largest files of every site; "Exclude…" on a row adds a rule for that file or its folder, for its site or every site, from the next backup.
+The Storage section of Settings lists the rules every backup applies, grouped by category, with a filter. A rule is a path from the web root (`wp-content/cache/` a folder, `error_log` that name in any folder, `*` within one name) and one of two actions: **Don't download** (never fetched: faster backups, not in any snapshot) or **Don't push to GitHub** (fetched into the local copy on the Reposite server, left out of the repository, latest version only). The defaults (archives of other backup plugins, caches, update leftovers, logs) can be edited or switched off, not deleted, and "Restore defaults" brings them back as shipped. Adding or editing a rule shows what its path matches in the local copies today. Any file over GitHub's 100 MB limit is kept out of GitHub whatever the rules say. The Storage tab of a site shows what its local copy holds (size, what is not on GitHub, growth since the previous backup and over 30 days), its largest files as the last backup saw them, its own rules, and a switch to turn a rule of Settings off for that site alone. The Large files page of the sidebar lists the largest files of every site; "Exclude…" on a row adds a rule for that file or its folder, for its site or every site, from the next backup. The list shows the last backup, so the file stays in it until then, marked as excluded from the next one.
 
 ### SharePoint List update
 
@@ -120,7 +120,8 @@ The app runs the following steps for each site:
 ## Security
 
 - The web UI and API are behind a login: one admin account created at first run, session in a signed `httpOnly` cookie (7 days), no default credentials
-- Login attempts are throttled per address (5 failures, 15 minutes lockout)
+- Login attempts are throttled per address and per account (5 failures, 15 minutes lockout). The address is the one the reverse proxy adds to `X-Forwarded-For`, which assumes a single proxy in front of the app; the account lock holds on the container port too, where a caller writes its own headers
+- Changing the password, from the Account section or with `reset-password.ts`, ends every session opened with the old one
 - Passwords and tokens are encrypted at rest (AES-256-GCM)
 - The PHP script (`backup-wp.php`) is protected by a unique token generated per run, only its hash is stored on the server
 - The token is deleted from the server as soon as it's validated
