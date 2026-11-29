@@ -18,12 +18,21 @@ export const PRESERVED = new Set(['.git', '.gitignore', 'README.md', 'db.sql', M
 
 export const DUMP_SCRIPT_NAME = 'dewwwe-backup.php';
 export const TOKEN_FILE_NAME = '.dewwwe-backup-token';
-const DUMP_FILE_PATTERN = /^db_.*\.sql$/;
+/** The name the helper gives a dump, `db_<database>_<16 hex>.sql`, and nothing looser: a leftover is deleted from the live host, where a site may keep a `db_export.sql` of its own. */
+const DUMP_FILE_PATTERN = /^db_[A-Za-z0-9_-]+_[0-9a-f]{16}\.sql$/;
+
+/** A dump written by the helper at the web root. */
+export function isRemoteDump(name: string): boolean {
+    return DUMP_FILE_PATTERN.test(name);
+}
 
 /** Files the engine itself puts at the web root; never part of the synced tree. */
 export function isBackupArtifact(name: string): boolean {
-    return name === DUMP_SCRIPT_NAME || name === TOKEN_FILE_NAME || DUMP_FILE_PATTERN.test(name);
+    return name === DUMP_SCRIPT_NAME || name === TOKEN_FILE_NAME || isRemoteDump(name);
 }
+
+/** Suffix of a download in progress. A file is written next to its destination and renamed once complete: both clients open their target for writing before the first byte arrives, so a transfer that fails would otherwise truncate or delete the copy of the previous backup, and the commit would record that. */
+const PARTIAL_SUFFIX = '.reposite-part';
 
 /** No traversal, no absolute path: safe to join under the local root. */
 export function isSafePath(relPath: string): boolean {
@@ -52,7 +61,9 @@ export interface ScanResult {
 /**
  * Breadth-first listing of `rootDir`, one worker per client. Unlistable directories are
  * counted and skipped, so a partial scan is reported rather than thrown. Excluded entries
- * are logged and left out: an excluded directory is never listed.
+ * are logged and left out: an excluded directory is never listed. So is a `.git` entry at any
+ * depth (a theme deployed by `git clone`): inside the clone git would commit its folder as an
+ * empty submodule, and at the clone root it would replace the clone's own metadata.
  */
 export async function scanRemote(
     clients: RemoteClient[],
@@ -88,6 +99,15 @@ export async function scanRemote(
                     if (!isSafePath(relPath)) continue;
                     const isDir = entry.type === 'dir';
                     const fromRoot = path.posix.relative(rootDir, entry.path);
+                    if (path.posix.basename(entry.path) === '.git') {
+                        log.info(`  Skipped ${fromRoot}${isDir ? '/' : ''}: git metadata`);
+                        continue;
+                    }
+                    // Only with an empty web root: the entry would overwrite one of the clone's own files.
+                    if (PRESERVED.has(relPath)) {
+                        log.warn(`  Skipped ${relPath}: the backup repository uses that name`);
+                        continue;
+                    }
                     if (isExcluded(fromRoot, isDir)) {
                         log.info(`  Excluded ${fromRoot}${isDir ? '/' : ''}`);
                         continue;
@@ -215,7 +235,7 @@ export interface DownloadStats {
     downloadedPaths: string[];
 }
 
-/** Downloads with one worker per client. A failed file is logged and counted, not fatal. */
+/** Downloads with one worker per client. A failed file is logged and counted, not fatal, and leaves the local file as it was. */
 export async function downloadFiles(
     clients: RemoteClient[],
     localRoot: string,
@@ -235,16 +255,19 @@ export async function downloadFiles(
             if (!entry) return;
             const relPath = toRelativePath(entry.path);
             const localPath = path.join(localRoot, relPath);
+            const partial = `${localPath}${PARTIAL_SUFFIX}`;
             try {
                 fs.mkdirSync(path.dirname(localPath), { recursive: true });
-                await client.download(entry.path, localPath);
+                await client.download(entry.path, partial);
+                fs.renameSync(partial, localPath);
                 downloaded++;
                 downloadedPaths.push(relPath);
                 if (downloaded % 100 === 0)
                     log.info(`  ${downloaded}/${entries.length} downloaded...`);
             } catch (error) {
+                fs.rmSync(partial, { force: true });
                 failed++;
-                log.warn(`  Skipped ${toRelativePath(entry.path)}: ${errorMessage(error)}`);
+                log.warn(`  Skipped ${relPath}: ${errorMessage(error)}`);
             }
         }
     }
@@ -295,8 +318,10 @@ export interface SyncResult extends SyncStats {
 /**
  * Scan, plan, download, prune. Incremental mode keeps files it could not verify: when any
  * directory failed to list, orphan deletion is skipped so a flaky listing never deletes a
- * site from the backup. Full mode needs a complete listing and fails otherwise. A local file
- * under an excluded path is an orphan like any other: it leaves the tree at the next prune.
+ * site from the backup. Full mode needs a complete listing and every download, and fails
+ * otherwise: it clears the tree first, so a file it could not fetch would be missing from the
+ * snapshot. A local file under an excluded path is an orphan like any other: it leaves the
+ * tree at the next prune.
  */
 export async function syncFiles(
     factory: RemoteClientFactory,
@@ -333,6 +358,8 @@ export async function syncFiles(
             signal,
         );
         throwIfAborted(signal);
+        if (mode === 'full' && failed > 0)
+            throw new Error(`Full download aborted: ${failed} files could not be downloaded`);
 
         if (mode === 'incremental') {
             if (listErrors > 0) {

@@ -231,7 +231,7 @@ describe('runBackup', () => {
     });
 
     it('removes leftovers and the legacy workflow before running', async () => {
-        remote.put('/www/db_old_leftover.sql', 'x');
+        remote.put('/www/db_old_00aa11bb22cc33dd.sql', 'x');
         remote.put('/www/dewwwe-backup.php', 'x');
         await run();
         fs.mkdirSync(path.join(localRoot, '.github', 'workflows'), { recursive: true });
@@ -239,7 +239,7 @@ describe('runBackup', () => {
             path.join(localRoot, '.github', 'workflows', 'auto-tagged-release.yml'),
             'legacy',
         );
-        fs.writeFileSync(path.join(localRoot, 'www', 'db_legacy_123.sql'), 'legacy');
+        fs.writeFileSync(path.join(localRoot, 'www', 'db_legacy_0123456789abcdef.sql'), 'legacy');
         execFileSync('git', ['-C', localRoot, 'add', '--all']);
         execFileSync('git', [
             '-C',
@@ -258,10 +258,12 @@ describe('runBackup', () => {
         const result = await run();
         expect(result.errorMessage).toBeNull();
         expect(result.status).toBe('success');
-        expect(remote.removals).toContain('/www/db_old_leftover.sql');
+        expect(remote.removals).toContain('/www/db_old_00aa11bb22cc33dd.sql');
         expect(remote.removals).toContain('/www/dewwwe-backup.php');
         expect(fs.existsSync(path.join(localRoot, '.github'))).toBe(false);
-        expect(fs.existsSync(path.join(localRoot, 'www', 'db_legacy_123.sql'))).toBe(false);
+        expect(fs.existsSync(path.join(localRoot, 'www', 'db_legacy_0123456789abcdef.sql'))).toBe(
+            false,
+        );
         expect(bareGit('ls-tree', '--name-only', '-r', 'main')).not.toContain(
             'auto-tagged-release.yml',
         );

@@ -12,6 +12,8 @@ export class FakeRemote {
     readonly files = new Map<string, FakeFile>();
     readonly unlistable = new Set<string>();
     readonly undownloadable = new Set<string>();
+    /** Paths whose transfer breaks halfway: like the real clients, the target is opened for writing first and keeps what arrived. */
+    readonly truncating = new Set<string>();
     readonly reads: string[] = [];
     readonly uploads: string[] = [];
     readonly removals: string[] = [];
@@ -65,6 +67,10 @@ export class FakeRemote {
                 const file = this.files.get(remotePath);
                 if (!file) throw new Error('No such file');
                 fs.mkdirSync(path.dirname(localPath), { recursive: true });
+                if (this.truncating.has(remotePath)) {
+                    fs.writeFileSync(localPath, file.content.subarray(0, file.content.length >> 1));
+                    throw new Error('Connection closed');
+                }
                 fs.writeFileSync(localPath, file.content);
                 fs.utimesSync(localPath, file.mtime, file.mtime);
             },

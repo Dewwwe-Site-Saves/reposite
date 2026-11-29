@@ -128,14 +128,48 @@ describe('scanRemote', () => {
     it('excludes backup artifacts at the web root only', async () => {
         remote.put('/www/dewwwe-backup.php', 'x');
         remote.put('/www/.dewwwe-backup-token', 'x');
-        remote.put('/www/db_site_abc.sql', 'x');
-        remote.put('/www/wp-content/db_plugin.sql', 'x');
+        remote.put('/www/db_site_0011223344556677.sql', 'x');
+        remote.put('/www/wp-content/db_site_0011223344556677.sql', 'x');
+        // The site's own export: only the name the helper gives a dump is an artifact.
+        remote.put('/www/db_export.sql', 'x');
         const result = await scanRemote([remote.client()], '/www', log);
         const paths = result.files.map((f) => f.path);
         expect(paths).not.toContain('/www/dewwwe-backup.php');
         expect(paths).not.toContain('/www/.dewwwe-backup-token');
-        expect(paths).not.toContain('/www/db_site_abc.sql');
-        expect(paths).toContain('/www/wp-content/db_plugin.sql');
+        expect(paths).not.toContain('/www/db_site_0011223344556677.sql');
+        expect(paths).toContain('/www/wp-content/db_site_0011223344556677.sql');
+        expect(paths).toContain('/www/db_export.sql');
+    });
+
+    it('never lists git metadata, at any depth', async () => {
+        remote.put('/www/.git/config', 'x');
+        remote.put('/www/wp-content/themes/custom/.git/HEAD', 'x');
+        remote.put('/www/wp-content/themes/custom/style.css', 'x');
+        remote.put('/www/wp-content/plugins/sub/.git', 'gitdir: ../.git/modules/sub');
+        remote.put('/www/.gitignore', 'x');
+        const result = await scanRemote([remote.client()], '/www', log);
+        expect(result.files.map((f) => f.path).sort()).toEqual([
+            '/www/.gitignore',
+            '/www/index.php',
+            '/www/wp-config.php',
+            '/www/wp-content/themes/custom/style.css',
+            '/www/wp-content/uploads/a.jpg',
+        ]);
+    });
+
+    it('leaves out what would overwrite the files of the repository when the web root is the login root', async () => {
+        remote.put('/db.sql', 'x');
+        remote.put('/.gitignore', 'x');
+        remote.put('/README.md', 'x');
+        remote.put('/.reposite-manifest', 'x');
+        remote.put('/wp-content/README.md', 'x');
+        const result = await scanRemote([remote.client()], '/', log);
+        expect(result.files.map((f) => f.path).sort()).toEqual([
+            '/wp-content/README.md',
+            '/www/index.php',
+            '/www/wp-config.php',
+            '/www/wp-content/uploads/a.jpg',
+        ]);
     });
 
     it('counts unlistable directories instead of failing', async () => {
@@ -355,6 +389,44 @@ describe('syncFiles', () => {
         });
         expect(stats.downloaded).toBe(2);
         expect(stats.failed).toBe(1);
+    });
+
+    it('keeps the previous copy of a file whose transfer breaks halfway', async () => {
+        const options = { mode: 'incremental' as const, log, excludes: DEFAULT_EXCLUDES };
+        await syncFiles(remote.factory(), localRoot, '/www', options);
+
+        remote.put('/www/wp-config.php', 'a new and longer config', new Date('2026-02-01'));
+        remote.put('/www/new.php', 'never seen before');
+        remote.truncating.add('/www/wp-config.php');
+        remote.truncating.add('/www/new.php');
+        const stats = await syncFiles(remote.factory(), localRoot, '/www', options);
+
+        expect(stats.failed).toBe(2);
+        expect(fs.readFileSync(path.join(localRoot, 'www/wp-config.php'), 'utf8')).toBe('config');
+        // Nothing half-written is left behind, under any name.
+        expect(localFiles()).toEqual([
+            'www/index.php',
+            'www/wp-config.php',
+            'www/wp-content/uploads/a.jpg',
+        ]);
+
+        remote.truncating.clear();
+        const retry = await syncFiles(remote.factory(), localRoot, '/www', options);
+        expect(retry.downloaded).toBe(2);
+        expect(fs.readFileSync(path.join(localRoot, 'www/wp-config.php'), 'utf8')).toBe(
+            'a new and longer config',
+        );
+    });
+
+    it('refuses a full download that could not fetch every file', async () => {
+        remote.undownloadable.add('/www/index.php');
+        await expect(
+            syncFiles(remote.factory(), localRoot, '/www', {
+                mode: 'full',
+                log,
+                excludes: DEFAULT_EXCLUDES,
+            }),
+        ).rejects.toThrow('Full download aborted: 1 files could not be downloaded');
     });
 
     it('wipes the local tree before a full download', async () => {

@@ -9,7 +9,7 @@ import { createLogger } from './logger';
 import { createRemoteFactory, openClient, remoteRootDir, type RemoteClient } from './remote';
 import { updateSharePointItem } from './sharepoint';
 import { applyStorageRules, patternsFor } from './storage';
-import { isBackupArtifact, syncFiles } from './sync';
+import { isBackupArtifact, isRemoteDump, syncFiles } from './sync';
 import type {
     BackupOptions,
     RunOutcome,
@@ -24,7 +24,6 @@ import type {
 
 /** Workflow the v1 engine committed into every backup repo; Releases are now created by the app. */
 const LEGACY_WORKFLOW = path.join('.github', 'workflows', 'auto-tagged-release.yml');
-const LEGACY_DUMP = /^db_.*\.sql$/;
 
 /**
  * One full backup of one site. Never throws: the outcome is in `result.status`, with
@@ -208,7 +207,7 @@ function prepareLocalTree(localRoot: string, site: SiteConfig, log: Logger): voi
     const webRoot = path.join(localRoot, site.webRootPath);
     if (fs.existsSync(webRoot)) {
         for (const name of fs.readdirSync(webRoot)) {
-            if (LEGACY_DUMP.test(name)) {
+            if (isRemoteDump(name)) {
                 log.info(`Removing legacy dump ${name}`);
                 fs.rmSync(path.join(webRoot, name));
             }
