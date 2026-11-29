@@ -11,7 +11,7 @@ export default async function NewSitePage() {
     const { defaultCron, defaultInventoryCron } = await getSettings();
 
     return (
-        <div className="max-w-3xl space-y-6">
+        <div className="space-y-6">
             <PageHeader title="Add site" />
             <SiteForm
                 mode="create"

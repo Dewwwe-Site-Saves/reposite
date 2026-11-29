@@ -337,22 +337,32 @@ const storageRuleSchema = z.object({
     enabled: z.boolean(),
 });
 
-/** The rules for every site, sent whole by the Storage section: a rule left out is deleted. */
-export const globalStorageRulesSchema = z
-    .object({ rules: z.array(storageRuleSchema).max(500) })
-    .superRefine(({ rules }, ctx) => {
+/** A list of rules sent whole: a rule left out is deleted, and one pattern appears once. */
+const storageRuleListSchema = z
+    .array(storageRuleSchema)
+    .max(500)
+    .superRefine((rules, ctx) => {
         const seen = new Set<string>();
         rules.forEach((rule, index) => {
             if (seen.has(rule.pattern)) {
                 ctx.addIssue({
                     code: 'custom',
-                    path: ['rules', index, 'pattern'],
+                    path: [index, 'pattern'],
                     message: `${rule.pattern} is listed twice`,
                 });
             }
             seen.add(rule.pattern);
         });
     });
+
+/** The rules for every site, sent whole by the Storage section of Settings. */
+export const globalStorageRulesSchema = z.object({ rules: storageRuleListSchema });
+
+/** The Storage tab of a site: its own rules, sent whole, and the global rules it switches off. */
+export const siteStorageSchema = z.object({
+    rules: storageRuleListSchema,
+    disabledRuleIds: z.array(z.number().int().positive()).max(500),
+});
 
 export type StorageRuleInput = z.infer<typeof storageRuleSchema>;
 

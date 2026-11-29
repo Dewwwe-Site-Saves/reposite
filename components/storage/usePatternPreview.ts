@@ -9,8 +9,8 @@ export type PreviewState =
     | { status: 'done'; preview: PatternPreview }
     | { status: 'invalid'; message: string };
 
-/** What a pattern matches in the local copies today, asked once the typing pauses. A newer pattern cancels the request of the previous one. */
-export function usePatternPreview(pattern: string, delayMs = 400): PreviewState {
+/** What a pattern matches in the local copies today (of one site with `siteId`), asked once the typing pauses. A newer pattern cancels the request of the previous one. */
+export function usePatternPreview(pattern: string, siteId?: number, delayMs = 400): PreviewState {
     const [state, setState] = useState<PreviewState>({ status: 'idle' });
     const trimmed = pattern.trim();
 
@@ -23,10 +23,11 @@ export function usePatternPreview(pattern: string, delayMs = 400): PreviewState 
         setState({ status: 'loading' });
         const timer = setTimeout(async () => {
             try {
-                const res = await fetch(
-                    `/api/storage/preview?pattern=${encodeURIComponent(trimmed)}`,
-                    { signal: controller.signal },
-                );
+                const query = new URLSearchParams({ pattern: trimmed });
+                if (siteId !== undefined) query.set('siteId', String(siteId));
+                const res = await fetch(`/api/storage/preview?${query}`, {
+                    signal: controller.signal,
+                });
                 const data = await res.json().catch(() => ({}));
                 if (res.ok) setState({ status: 'done', preview: data });
                 else setState({ status: 'invalid', message: cleanMessage(data.error) });
@@ -38,7 +39,7 @@ export function usePatternPreview(pattern: string, delayMs = 400): PreviewState 
             clearTimeout(timer);
             controller.abort();
         };
-    }, [trimmed, delayMs]);
+    }, [trimmed, siteId, delayMs]);
 
     return state;
 }

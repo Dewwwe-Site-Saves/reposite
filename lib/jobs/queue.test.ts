@@ -87,11 +87,14 @@ vi.mock('../engine/inventory', () => ({
 const { prisma, dataDir, cleanup } = await setupTestDatabase();
 const { encrypt } = await import('../crypto');
 const {
+    countSiteStorageRules,
     getSettings,
+    getSiteStorage,
     getStorageRules,
     listActiveJobs,
     listGlobalStorageRules,
     saveGlobalStorageRules,
+    saveSiteStorage,
     seedStorageRules,
     StorageRuleError,
 } = await import('../db');
@@ -673,5 +676,93 @@ describe('storage', () => {
             localCopyBytes: null,
         });
         expect(await prisma.siteLargeFile.count({ where: { siteId: siteA } })).toBe(1);
+    });
+
+    it('saves the rules of a site and the global rules it switches off', async () => {
+        const global = await prisma.storageRule.create({
+            data: { pattern: '*.mp4', action: 'localOnly' },
+        });
+        const view = await saveSiteStorage(
+            siteA,
+            [
+                {
+                    pattern: 'wp-content/uploads/2019/',
+                    action: 'exclude',
+                    description: 'Archived elsewhere',
+                    category: 'Ignored for a site',
+                    enabled: true,
+                },
+            ],
+            [global.id],
+        );
+        expect(view.rules).toMatchObject([
+            { pattern: 'wp-content/uploads/2019/', category: null, default: null },
+        ]);
+        expect(view.globalRules).toMatchObject([{ id: global.id, appliesHere: false }]);
+        expect(await countSiteStorageRules(siteA)).toBe(2);
+        expect(await getStorageRules(siteA)).toEqual([
+            { pattern: 'wp-content/uploads/2019/', action: 'exclude' },
+        ]);
+        expect(await getStorageRules(siteB)).toEqual([{ pattern: '*.mp4', action: 'localOnly' }]);
+
+        // Another site's rule id is refused, as is an unknown global one.
+        const other = await prisma.storageRule.create({
+            data: { siteId: siteB, pattern: 'x/', action: 'exclude' },
+        });
+        await expect(
+            saveSiteStorage(
+                siteA,
+                [
+                    {
+                        id: other.id,
+                        pattern: 'x/',
+                        action: 'exclude',
+                        description: null,
+                        category: null,
+                        enabled: true,
+                    },
+                ],
+                [],
+            ),
+        ).rejects.toBeInstanceOf(StorageRuleError);
+        await expect(saveSiteStorage(siteA, [], [other.id])).rejects.toBeInstanceOf(
+            StorageRuleError,
+        );
+
+        const cleared = await saveSiteStorage(siteA, [], []);
+        expect(cleared.rules).toEqual([]);
+        expect(await countSiteStorageRules(siteA)).toBe(0);
+    });
+
+    it('measures the growth against the previous backup and the one 30 days before', async () => {
+        const day = 24 * 60 * 60 * 1000;
+        const now = Date.now();
+        const measured = (daysAgo: number, bytes: number) =>
+            prisma.job.create({
+                data: {
+                    siteId: siteA,
+                    status: 'success',
+                    finishedAt: new Date(now - daysAgo * day),
+                    localCopyFiles: 10,
+                    localCopyBytes: bytes,
+                    localOnlyFiles: 1,
+                    localOnlyBytes: 5,
+                },
+            });
+        expect((await getSiteStorage(siteA)).stats).toBeNull();
+
+        await measured(45, 1000);
+        await measured(31, 1200);
+        await measured(3, 1800);
+        await measured(0, 2000);
+        await prisma.job.create({
+            data: { siteId: siteA, status: 'error', finishedAt: new Date() },
+        });
+
+        expect((await getSiteStorage(siteA)).stats).toMatchObject({
+            localCopyBytes: 2000,
+            previousBytes: 1800,
+            monthAgoBytes: 1200,
+        });
     });
 });

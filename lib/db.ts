@@ -1,6 +1,13 @@
 import path from 'node:path';
 import { Prisma } from './generated/prisma/client';
-import type { Job, Settings, Site, SiteComponent, User } from './generated/prisma/client';
+import type {
+    Job,
+    Settings,
+    Site,
+    SiteComponent,
+    SiteLargeFile,
+    User,
+} from './generated/prisma/client';
 import type { Role } from './auth';
 import { decrypt, encrypt } from './crypto';
 import { DEFAULT_AUTHOR_NAME } from './engine/git';
@@ -456,13 +463,11 @@ export function countGlobalStorageRules(): Promise<number> {
 export class StorageRuleError extends Error {}
 
 /**
- * Replaces the rules for every site with `rules`, in one batch: a rule with an `id` is updated, one without is added, an existing rule left out is deleted. A default rule cannot be deleted, only switched off: the seed at the next start would bring it back.
+ * The writes that make the rules of one scope (`siteId` null for every site) be `rules`: a rule with an `id` is updated, one without is added, an existing rule left out is deleted. A default rule cannot be deleted, only switched off: the seed at the next start would bring it back. Throws `StorageRuleError` before writing anything.
  */
-export async function saveGlobalStorageRules(
-    rules: StorageRuleInput[],
-): Promise<StorageRuleView[]> {
+async function ruleWrites(siteId: number | null, rules: StorageRuleInput[]) {
     const existing = await prisma.storageRule.findMany({
-        where: { siteId: null },
+        where: { siteId },
         select: { id: true, pattern: true, defaultKey: true },
     });
     const byId = new Map(existing.map((rule) => [rule.id, rule]));
@@ -481,21 +486,134 @@ export async function saveGlobalStorageRules(
     }
 
     const fields = (rule: StorageRuleInput) => ({
+        siteId,
         pattern: rule.pattern,
         action: rule.action,
         description: rule.description,
-        category: rule.category,
+        // A site's own rules are a short flat list.
+        category: siteId === null ? rule.category : null,
         enabled: rule.enabled,
     });
-    await prisma.$transaction([
+    return [
         prisma.storageRule.deleteMany({ where: { id: { in: removed.map((rule) => rule.id) } } }),
         ...rules.map((rule) =>
             rule.id === undefined
                 ? prisma.storageRule.create({ data: fields(rule) })
                 : prisma.storageRule.update({ where: { id: rule.id }, data: fields(rule) }),
         ),
-    ]);
+    ];
+}
+
+/** Replaces the rules for every site with `rules`, in one batch. */
+export async function saveGlobalStorageRules(
+    rules: StorageRuleInput[],
+): Promise<StorageRuleView[]> {
+    await prisma.$transaction(await ruleWrites(null, rules));
     return listGlobalStorageRules();
+}
+
+/** A global rule as a site sees it. */
+export interface SiteGlobalRuleView extends StorageRuleView {
+    /** False when the site switched it off. A rule switched off for every site stays off whatever this says. */
+    appliesHere: boolean;
+}
+
+/** Sizes of the local copy as measured by backups, for the stat cards. Downloaded files only. */
+export interface StorageStats {
+    measuredAt: Date;
+    localCopyFiles: number;
+    localCopyBytes: number;
+    localOnlyFiles: number;
+    localOnlyBytes: number;
+    /** The size measured by the backup before, null when this is the first. */
+    previousBytes: number | null;
+    /** The last size measured at least 30 days earlier, null when there is none that old. */
+    monthAgoBytes: number | null;
+}
+
+export interface SiteStorageView {
+    rules: StorageRuleView[];
+    globalRules: SiteGlobalRuleView[];
+    stats: StorageStats | null;
+    largeFiles: SiteLargeFile[];
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Everything the Storage tab of a site shows. */
+export async function getSiteStorage(siteId: number): Promise<SiteStorageView> {
+    const [own, global, overrides, largeFiles, measured] = await Promise.all([
+        prisma.storageRule.findMany({ where: { siteId }, orderBy: { id: 'asc' } }),
+        listGlobalStorageRules(),
+        prisma.storageRuleOverride.findMany({ where: { siteId }, select: { ruleId: true } }),
+        prisma.siteLargeFile.findMany({ where: { siteId }, orderBy: { sizeBytes: 'desc' } }),
+        prisma.job.findMany({
+            where: { siteId, localCopyBytes: { not: null }, finishedAt: { not: null } },
+            orderBy: { finishedAt: 'desc' },
+            take: 2,
+        }),
+    ]);
+    const off = new Set(overrides.map((override) => override.ruleId));
+    const [latest, previous] = measured;
+    let stats: StorageStats | null = null;
+    if (latest?.finishedAt) {
+        const monthAgo = await prisma.job.findFirst({
+            where: {
+                siteId,
+                localCopyBytes: { not: null },
+                finishedAt: { lte: new Date(latest.finishedAt.getTime() - 30 * DAY_MS) },
+            },
+            orderBy: { finishedAt: 'desc' },
+            select: { localCopyBytes: true },
+        });
+        stats = {
+            measuredAt: latest.finishedAt,
+            localCopyFiles: latest.localCopyFiles ?? 0,
+            localCopyBytes: latest.localCopyBytes ?? 0,
+            localOnlyFiles: latest.localOnlyFiles ?? 0,
+            localOnlyBytes: latest.localOnlyBytes ?? 0,
+            previousBytes: previous?.localCopyBytes ?? null,
+            monthAgoBytes: monthAgo?.localCopyBytes ?? null,
+        };
+    }
+    return {
+        rules: own.map(toStorageRuleView),
+        globalRules: global.map((rule) => ({ ...rule, appliesHere: !off.has(rule.id) })),
+        stats,
+        largeFiles,
+    };
+}
+
+/** The count of the Storage tab: the site's own rules and the global rules it switched off. */
+export async function countSiteStorageRules(siteId: number): Promise<number> {
+    const [own, off] = await Promise.all([
+        prisma.storageRule.count({ where: { siteId } }),
+        prisma.storageRuleOverride.count({ where: { siteId } }),
+    ]);
+    return own + off;
+}
+
+/** Replaces the site's own rules and the set of global rules switched off for it, in one batch. */
+export async function saveSiteStorage(
+    siteId: number,
+    rules: StorageRuleInput[],
+    disabledRuleIds: number[],
+): Promise<SiteStorageView> {
+    const globalIds = new Set(
+        (await prisma.storageRule.findMany({ where: { siteId: null }, select: { id: true } })).map(
+            (rule) => rule.id,
+        ),
+    );
+    const unknown = disabledRuleIds.find((id) => !globalIds.has(id));
+    if (unknown !== undefined) throw new StorageRuleError(`Rule ${unknown} no longer exists`);
+    await prisma.$transaction([
+        ...(await ruleWrites(siteId, rules)),
+        prisma.storageRuleOverride.deleteMany({ where: { siteId } }),
+        prisma.storageRuleOverride.createMany({
+            data: [...new Set(disabledRuleIds)].map((ruleId) => ({ siteId, ruleId })),
+        }),
+    ]);
+    return getSiteStorage(siteId);
 }
 
 /** The report's totals, as columns of the job that measured them. */

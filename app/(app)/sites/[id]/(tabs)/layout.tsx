@@ -3,7 +3,7 @@ import { RunBackupButton } from '@/components/BackupActions';
 import { PageHeader } from '@/components/PageHeader';
 import { RouteTabs } from '@/components/RouteTabs';
 import { Badge } from '@/components/ui/badge';
-import { countSiteComponents, getSite } from '@/lib/db';
+import { countSiteComponents, countSiteStorageRules, getSite } from '@/lib/db';
 import { cmsLabel } from '@/lib/format';
 import { parseId } from '@/lib/validation';
 import { SiteDetailActions } from '../actions';
@@ -21,10 +21,13 @@ export default async function SiteLayout({
     const id = parseId((await params).id);
     const site = id ? await getSite(id) : null;
     if (!site) notFound();
-    const componentCount = await countSiteComponents(site.id);
+    const [componentCount, storageCount] = await Promise.all([
+        countSiteComponents(site.id),
+        countSiteStorageRules(site.id),
+    ]);
 
     return (
-        <div className="max-w-4xl space-y-6">
+        <div className="space-y-6">
             <PageHeader
                 title={
                     <span className="flex items-center gap-3">
@@ -56,6 +59,11 @@ export default async function SiteLayout({
                         href: `/sites/${site.id}/inventory`,
                         label: 'Inventory',
                         count: componentCount,
+                    },
+                    {
+                        href: `/sites/${site.id}/storage`,
+                        label: 'Storage',
+                        count: storageCount,
                     },
                 ]}
             />

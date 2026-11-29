@@ -14,6 +14,7 @@ import { ActionToggle } from '@/components/storage/ActionToggle';
 import { PatternPreviewLine, PatternPreviewSites } from '@/components/storage/PatternPreviewLine';
 import { RuleRow, resetToDefault, toFormRule, type FormRule } from '@/components/storage/RuleRow';
 import { PatternWarning } from '@/components/storage/PatternWarning';
+import { describeRuleError, toRuleInput } from '@/components/storage/ruleForm';
 import { StorageHelp } from '@/components/storage/StorageHelp';
 import { usePatternPreview } from '@/components/storage/usePatternPreview';
 import type { StorageActionId } from '@/lib/constants';
@@ -21,26 +22,6 @@ import type { StorageRuleView } from '@/lib/db';
 
 /** Where a rule without a category is listed. */
 const OTHER = 'Other';
-
-/** The rules as the API takes them: texts left empty become null. */
-function toInput(rule: FormRule) {
-    return {
-        ...(rule.id !== undefined && { id: rule.id }),
-        pattern: rule.pattern,
-        action: rule.action,
-        description: rule.description.trim() || null,
-        category: rule.category.trim() || null,
-        enabled: rule.enabled,
-    };
-}
-
-/** `rules.3.pattern: Write the path…` → `wp-content/x: Write the path…`, naming the rule rather than its index. */
-function describeError(message: string, rules: FormRule[]): string {
-    const match = /^rules\.(\d+)\.\w+: (.*)$/.exec(message);
-    if (!match) return message;
-    const rule = rules[Number(match[1])];
-    return `${rule?.pattern || 'A new rule'}: ${match[2]}`;
-}
 
 export function StorageSection({ rules }: { rules: StorageRuleView[] }) {
     const router = useRouter();
@@ -119,11 +100,11 @@ export function StorageSection({ rules }: { rules: StorageRuleView[] }) {
             const res = await fetch('/api/storage/rules', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ rules: form.map(toInput) }),
+                body: JSON.stringify({ rules: form.map(toRuleInput) }),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-                setError(describeError(data.error || 'Could not save the rules', form));
+                setError(describeRuleError(data.error || 'Could not save the rules', form));
                 return;
             }
             const next = (data as StorageRuleView[]).map(toFormRule);

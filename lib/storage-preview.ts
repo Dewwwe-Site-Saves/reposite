@@ -10,9 +10,10 @@ export interface PatternPreview {
     sites: { siteId: number; domain: string; files: number; bytes: number }[];
 }
 
-/** What a pattern matches today in the local copy of every site, for the form that adds or edits a rule. Read-only. */
-export async function previewPattern(pattern: string): Promise<PatternPreview> {
+/** What a pattern matches today in the local copy of every site, or of one, for the forms that add or edit a rule. Read-only. */
+export async function previewPattern(pattern: string, siteId?: number): Promise<PatternPreview> {
     const sites = await prisma.site.findMany({
+        where: siteId === undefined ? {} : { id: siteId },
         select: { id: true, domain: true, repo: true, webRootPath: true },
     });
     const matches = await Promise.all(

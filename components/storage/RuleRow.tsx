@@ -62,6 +62,7 @@ export function RuleRow({
     open,
     touched,
     categories,
+    siteId,
     onToggleOpen,
     onChange,
     onRemove,
@@ -72,6 +73,8 @@ export function RuleRow({
     touched: boolean;
     /** The categories to suggest, or null where rules have none (a site's own). */
     categories: string[] | null;
+    /** The site the preview looks at, every site when omitted. */
+    siteId?: number;
     onToggleOpen: () => void;
     onChange: (rule: FormRule) => void;
     onRemove: () => void;
@@ -132,6 +135,7 @@ export function RuleRow({
                 <RuleEditor
                     rule={rule}
                     categories={categories}
+                    siteId={siteId}
                     modified={modified}
                     onUpdate={update}
                     onReset={() => onChange(resetToDefault(rule))}
@@ -146,6 +150,7 @@ export function RuleRow({
 function RuleEditor({
     rule,
     categories,
+    siteId,
     modified,
     onUpdate,
     onReset,
@@ -154,13 +159,14 @@ function RuleEditor({
 }: {
     rule: FormRule;
     categories: string[] | null;
+    siteId: number | undefined;
     modified: boolean;
     onUpdate: <K extends keyof FormRule>(field: K, value: FormRule[K]) => void;
     onReset: () => void;
     onRemove: () => void;
     onClose: () => void;
 }) {
-    const preview = usePatternPreview(rule.pattern);
+    const preview = usePatternPreview(rule.pattern, siteId);
     const id = rule.key;
 
     return (
