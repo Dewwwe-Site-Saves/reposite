@@ -4,6 +4,7 @@ import type { Job, Settings, Site, SiteComponent, User } from './generated/prism
 import type { Role } from './auth';
 import { decrypt, encrypt } from './crypto';
 import { DEFAULT_AUTHOR_NAME } from './engine/git';
+import { DEFAULT_STORAGE_RULES } from './engine/storage';
 import type { CmsId, Component, Inventory } from './engine/inventory/types';
 import type { GristConfig, SiteSnapshot } from './grist/sync';
 import type { ComponentRow } from './inventory';
@@ -13,6 +14,9 @@ import type {
     RunOutcome,
     SharePointConfig,
     SiteConfig,
+    StorageAction,
+    StorageReport,
+    StorageRule,
 } from './engine/types';
 import type { MailConfig } from './notifications/mailer';
 import { spCertDir } from './paths';
@@ -348,6 +352,62 @@ export async function listInstalledComponents(): Promise<ComponentRow[]> {
     });
     // Components and the CMS are stored in one batch, so a site that has components has a CMS.
     return rows.map(({ site: { cms, ...site }, ...row }) => ({ ...row, cms: cms ?? '', site }));
+}
+
+// ============ Storage ============
+
+/** Adds the default rules the table lacks, matched on `defaultKey`: a default from a new version arrives at the next start, a default switched off or edited keeps its state. Returns the number of rules added. */
+export async function seedStorageRules(): Promise<number> {
+    const existing = await prisma.storageRule.findMany({
+        where: { defaultKey: { not: null } },
+        select: { defaultKey: true },
+    });
+    const known = new Set(existing.map((rule) => rule.defaultKey));
+    const missing = DEFAULT_STORAGE_RULES.filter((rule) => !known.has(rule.key));
+    if (missing.length === 0) return 0;
+    await prisma.storageRule.createMany({
+        data: missing.map((rule) => ({
+            pattern: rule.pattern,
+            action: rule.action,
+            description: rule.description,
+            category: rule.category,
+            defaultKey: rule.key,
+        })),
+    });
+    return missing.length;
+}
+
+/** The rules a backup of the site applies: the global ones switched on and not switched off for it, then its own switched on. */
+export async function getStorageRules(siteId: number): Promise<StorageRule[]> {
+    const rows = await prisma.storageRule.findMany({
+        where: {
+            enabled: true,
+            OR: [{ siteId: null, overrides: { none: { siteId } } }, { siteId }],
+        },
+        orderBy: [{ siteId: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
+        select: { pattern: true, action: true },
+    });
+    return rows.map((row) => ({ pattern: row.pattern, action: row.action as StorageAction }));
+}
+
+/** The report's totals, as columns of the job that measured them. */
+export function storageColumns(report: StorageReport) {
+    return {
+        localCopyFiles: report.totalFiles,
+        localCopyBytes: report.totalBytes,
+        localOnlyFiles: report.localOnlyFiles,
+        localOnlyBytes: report.localOnlyBytes,
+    };
+}
+
+/** Replaces the large files of the site with those of the report. One batch, so a reader never sees half of it. Rejects when the site is gone. */
+export async function saveLargeFiles(siteId: number, report: StorageReport): Promise<void> {
+    await prisma.$transaction([
+        prisma.siteLargeFile.deleteMany({ where: { siteId } }),
+        prisma.siteLargeFile.createMany({
+            data: report.largest.map((file) => ({ siteId, ...file })),
+        }),
+    ]);
 }
 
 // ============ Grist ============

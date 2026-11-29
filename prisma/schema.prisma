@@ -42,6 +42,11 @@ model Site {
   inventoryCronSchedule String? // null = use Settings.defaultInventoryCron
   components            SiteComponent[]
 
+  // Storage: the site's own rules, the global rules switched off for it, the largest files of its last measured backup
+  storageRules     StorageRule[]
+  storageOverrides StorageRuleOverride[]
+  largeFiles       SiteLargeFile[]
+
   // Grist: outcome of the last push of this site (Settings, Grist)
   gristSyncedAt  DateTime? // last push that went through
   gristSyncError String? // why the last attempt failed, null once a push succeeds
@@ -58,6 +63,48 @@ model SiteComponent {
   version String?
 
   @@unique([siteId, type, slug])
+}
+
+// A path the backups leave out. Global when siteId is null, the site's own otherwise.
+model StorageRule {
+  id          Int                   @id @default(autoincrement())
+  site        Site?                 @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  siteId      Int?
+  pattern     String // relative to the web root, syntax in lib/engine/storage.ts
+  action      String // exclude | localOnly
+  description String?
+  category    String? // global rules only, null shows under "Other"
+  enabled     Boolean               @default(true)
+  defaultKey  String?               @unique // key in DEFAULT_STORAGE_RULES for a seeded rule, kept when it is edited
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  overrides   StorageRuleOverride[]
+
+  @@index([siteId])
+}
+
+// A global rule switched off for one site: the row exists, the rule does not apply there.
+model StorageRuleOverride {
+  site   Site        @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  siteId Int
+  rule   StorageRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  ruleId Int
+
+  @@id([siteId, ruleId])
+}
+
+// The largest files of a site's local copy, as its last measured backup saw them. Replaced as a whole by every such backup.
+model SiteLargeFile {
+  id        Int     @id @default(autoincrement())
+  site      Site    @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  siteId    Int
+  path      String // relative to the clone root (www/..., db.sql)
+  sizeBytes Float // see Job.localCopyBytes
+  localOnly Boolean // in the local copy only: a localOnly rule, or over GitHub's limit
+  overLimit Boolean // over GitHub's 100 MiB limit
+  changed   Boolean // written by that backup
+
+  @@unique([siteId, path])
 }
 
 model Job {
@@ -82,6 +129,11 @@ model Job {
   releaseUrl      String?
   errorMessage    String?
   log             String?
+  // Storage report of a backup that reached the end of the sync. Sizes in bytes, as Float: Prisma's Int stops at 2 GiB and BigInt would put a bigint in every JSON answer; a double holds any byte count exactly up to 8 PiB.
+  localCopyFiles  Int?
+  localCopyBytes  Float?
+  localOnlyFiles  Int?
+  localOnlyBytes  Float?
 
   @@index([siteId, queuedAt(sort: Desc)])
   @@index([status])

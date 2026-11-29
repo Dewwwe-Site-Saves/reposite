@@ -2,7 +2,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { abortable, isCancellation } from '../engine/cancel';
 import type { Inventory, InventoryOptions, InventoryResult } from '../engine/inventory';
-import type { BackupOptions, BackupResult, LogEntry } from '../engine/types';
+import type { BackupOptions, BackupResult, LogEntry, StorageReport } from '../engine/types';
 import { setupTestDatabase } from '../testing/db';
 import type { DoneEvent, LogEvent, StatusEvent } from './queue';
 
@@ -19,6 +19,8 @@ const { engine } = vi.hoisted(() => ({
         /** Outcome of the next inventory run: an inventory, or the error it fails with. */
         inventoryRun: null as Inventory | Error | null,
         inventoryRuns: 0,
+        /** What the next backup reports about its local copy. */
+        storage: null as StorageReport | null,
     },
 }));
 
@@ -56,7 +58,7 @@ vi.mock('../engine/backup', () => ({
             tag: status === 'success' ? '20260904-120000' : null,
             releaseUrl: null,
             inventory: engine.inventory,
-            storage: null,
+            storage: engine.storage,
             errorMessage: status === 'success' ? null : `fake ${status}`,
             log: 'fake log',
         };
@@ -84,7 +86,8 @@ vi.mock('../engine/inventory', () => ({
 
 const { prisma, dataDir, cleanup } = await setupTestDatabase();
 const { encrypt } = await import('../crypto');
-const { getSettings, listActiveJobs } = await import('../db');
+const { getSettings, getStorageRules, listActiveJobs, seedStorageRules } = await import('../db');
+const { DEFAULT_STORAGE_RULES } = await import('../engine/storage');
 const queue = await import('./queue');
 
 let siteA: number;
@@ -145,6 +148,7 @@ beforeEach(async () => {
     engine.inventory = null;
     engine.inventoryRun = null;
     engine.inventoryRuns = 0;
+    engine.storage = null;
     await prisma.job.deleteMany();
     await prisma.siteComponent.deleteMany();
     await getSettings();
@@ -477,5 +481,147 @@ describe('log lines', () => {
         expect(lines[0]).toMatchObject({ level: 'info', msg: 'fake run' });
         releaseNext();
         await waitDone(id);
+    });
+});
+
+describe('storage', () => {
+    beforeEach(async () => {
+        await prisma.storageRule.deleteMany();
+        await prisma.siteLargeFile.deleteMany();
+    });
+
+    it('seeds the defaults once and keeps an edited or switched-off default as it is', async () => {
+        expect(await seedStorageRules()).toBe(DEFAULT_STORAGE_RULES.length);
+        await prisma.storageRule.update({
+            where: { defaultKey: 'cache' },
+            data: { pattern: 'wp-content/cache/pages/', enabled: false },
+        });
+        await prisma.storageRule.delete({ where: { defaultKey: 'litespeed' } });
+
+        expect(await seedStorageRules()).toBe(1);
+        const cache = await prisma.storageRule.findUniqueOrThrow({
+            where: { defaultKey: 'cache' },
+        });
+        expect(cache).toMatchObject({ pattern: 'wp-content/cache/pages/', enabled: false });
+        expect(await prisma.storageRule.count()).toBe(DEFAULT_STORAGE_RULES.length);
+    });
+
+    it('resolves the rules of a site: global ones on and not switched off there, then its own', async () => {
+        const global = await prisma.storageRule.create({
+            data: { pattern: 'wp-content/cache/', action: 'exclude' },
+        });
+        const switchedOff = await prisma.storageRule.create({
+            data: { pattern: '*.mp4', action: 'localOnly' },
+        });
+        await prisma.storageRule.create({
+            data: { pattern: 'error_log', action: 'exclude', enabled: false },
+        });
+        await prisma.storageRule.create({
+            data: { siteId: siteA, pattern: 'wp-content/uploads/2019/', action: 'exclude' },
+        });
+        await prisma.storageRule.create({
+            data: { siteId: siteB, pattern: 'wp-content/other/', action: 'exclude' },
+        });
+        await prisma.storageRuleOverride.create({
+            data: { siteId: siteA, ruleId: switchedOff.id },
+        });
+
+        expect(await getStorageRules(siteA)).toEqual([
+            { pattern: global.pattern, action: 'exclude' },
+            { pattern: 'wp-content/uploads/2019/', action: 'exclude' },
+        ]);
+        expect(await getStorageRules(siteB)).toEqual([
+            { pattern: 'wp-content/cache/', action: 'exclude' },
+            { pattern: '*.mp4', action: 'localOnly' },
+            { pattern: 'wp-content/other/', action: 'exclude' },
+        ]);
+        await prisma.storageRuleOverride.deleteMany();
+    });
+
+    it('passes the rules to the engine and stores the report, whatever the outcome', async () => {
+        await prisma.storageRule.create({
+            data: { pattern: 'wp-content/cache/', action: 'exclude' },
+        });
+        await prisma.siteLargeFile.create({
+            data: {
+                siteId: siteA,
+                path: 'www/old.zip',
+                sizeBytes: 1,
+                localOnly: false,
+                overLimit: false,
+                changed: false,
+            },
+        });
+        engine.outcome = 'error';
+        engine.storage = {
+            totalFiles: 15572,
+            totalBytes: 3_100_000_000,
+            localOnlyFiles: 1,
+            localOnlyBytes: 221_000_000,
+            largest: [
+                {
+                    path: 'www/wp-content/uploads/hero.mp4',
+                    sizeBytes: 221_000_000,
+                    localOnly: true,
+                    overLimit: true,
+                    changed: true,
+                },
+                {
+                    path: 'db.sql',
+                    sizeBytes: 66_000_000,
+                    localOnly: false,
+                    overLimit: false,
+                    changed: true,
+                },
+            ],
+        };
+
+        const id = await queue.enqueue(siteA);
+        await waitStarted(1);
+        expect(engine.calls[0]!.storageRules).toEqual([
+            { pattern: 'wp-content/cache/', action: 'exclude' },
+        ]);
+        releaseNext();
+        expect((await waitDone(id)).status).toBe('error');
+
+        const row = await prisma.job.findUniqueOrThrow({ where: { id } });
+        expect(row).toMatchObject({
+            localCopyFiles: 15572,
+            localCopyBytes: 3_100_000_000,
+            localOnlyFiles: 1,
+            localOnlyBytes: 221_000_000,
+        });
+        const files = await prisma.siteLargeFile.findMany({
+            where: { siteId: siteA },
+            orderBy: { sizeBytes: 'desc' },
+        });
+        expect(files.map((file) => [file.path, file.sizeBytes, file.overLimit])).toEqual([
+            ['www/wp-content/uploads/hero.mp4', 221_000_000, true],
+            ['db.sql', 66_000_000, false],
+        ]);
+    });
+
+    it('leaves the large files alone when a run stopped before the sync', async () => {
+        await prisma.siteLargeFile.create({
+            data: {
+                siteId: siteA,
+                path: 'www/kept.zip',
+                sizeBytes: 5,
+                localOnly: false,
+                overLimit: false,
+                changed: false,
+            },
+        });
+        engine.outcome = 'error';
+        const id = await queue.enqueue(siteA);
+        await waitStarted(1);
+        releaseNext();
+        await waitDone(id);
+
+        expect(await prisma.job.findUniqueOrThrow({ where: { id } })).toMatchObject({
+            localCopyFiles: null,
+            localCopyBytes: null,
+        });
+        expect(await prisma.siteLargeFile.count({ where: { siteId: siteA } })).toBe(1);
     });
 });

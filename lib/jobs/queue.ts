@@ -6,14 +6,16 @@ import {
     getSharePointConfig,
     getSite,
     getSiteConfig,
+    getStorageRules,
     saveInventory,
+    saveLargeFiles,
+    storageColumns,
 } from '../db';
 import { runBackup } from '../engine/backup';
 import { errorMessage } from '../engine/cancel';
 import { runInventory, type Inventory } from '../engine/inventory';
 import { formatLog } from '../engine/logger';
-import { DEFAULT_STORAGE_RULES } from '../engine/storage';
-import type { LogEntry, SiteConfig } from '../engine/types';
+import type { LogEntry, SiteConfig, StorageReport } from '../engine/types';
 import { filesDir } from '../paths';
 import { prisma } from '../prisma';
 import { ACTIVE_STATUSES, type JobKind, type JobStatus, type TriggerType } from '../validation';
@@ -239,6 +241,7 @@ type JobUpdate = Parameters<typeof prisma.job.updateMany>[0]['data'];
 interface Execution {
     final: JobUpdate & { status: JobStatus; finishedAt: Date };
     inventory: Inventory | null;
+    storage: StorageReport | null;
 }
 
 async function run(row: PendingRow, job: RunningJob): Promise<void> {
@@ -271,6 +274,7 @@ async function run(row: PendingRow, job: RunningJob): Promise<void> {
                     log: formatLog(job.logLines),
                 },
                 inventory: null,
+                storage: null,
             };
         }
         status = execution.final.status;
@@ -279,6 +283,7 @@ async function run(row: PendingRow, job: RunningJob): Promise<void> {
         if (execution.inventory) {
             await storeInventory(row.siteId, execution.inventory, execution.final.finishedAt);
         }
+        if (execution.storage) await storeLargeFiles(row.siteId, execution.storage);
     } catch (error) {
         status = 'error';
         console.error(`[queue] job ${jobId}: ${errorMessage(error)}`);
@@ -295,13 +300,16 @@ async function executeBackup(
     job: RunningJob,
     onLog: (entry: LogEntry) => void,
 ): Promise<Execution> {
-    const [github, sharepoint] = await Promise.all([getGithubConfig(), getSharePointConfig()]);
+    const [github, sharepoint, storageRules] = await Promise.all([
+        getGithubConfig(),
+        getSharePointConfig(),
+        getStorageRules(row.siteId),
+    ]);
     if (!github) throw new Error('GitHub token and email are not configured (Settings)');
 
     const result = await runBackup(site, github, sharepoint, {
         localRoot: path.join(filesDir(), site.repo),
-        // The rules are not stored yet: every site gets the defaults.
-        storageRules: DEFAULT_STORAGE_RULES,
+        storageRules,
         triggerType: row.triggerType as TriggerType,
         fullDownload: row.fullDownload,
         skipGit: row.skipGit,
@@ -322,9 +330,11 @@ async function executeBackup(
             releaseUrl: result.releaseUrl,
             errorMessage: result.errorMessage,
             log: result.log,
+            ...(result.storage && storageColumns(result.storage)),
         },
-        // Whatever the outcome: the inventory was read from files the sync had just completed, a push that fails afterwards does not make it wrong.
+        // Whatever the outcome: the inventory and the storage report were read from files the sync had just completed, a push that fails afterwards does not make them wrong.
         inventory: result.inventory,
+        storage: result.storage,
     };
 }
 
@@ -343,10 +353,19 @@ async function executeInventory(
             log: result.log,
         },
         inventory: result.inventory,
+        storage: null,
     };
 }
 
 /** The job row already carries the outcome of the run: an inventory that cannot be stored (the site was deleted meanwhile) is logged, it does not turn the job into a failure. */
+async function storeLargeFiles(siteId: number, report: StorageReport): Promise<void> {
+    try {
+        await saveLargeFiles(siteId, report);
+    } catch (error) {
+        console.error(`[queue] site ${siteId}: large files not stored: ${errorMessage(error)}`);
+    }
+}
+
 async function storeInventory(siteId: number, inventory: Inventory, readAt: Date): Promise<void> {
     try {
         await saveInventory(siteId, inventory, readAt);

@@ -1,6 +1,6 @@
 import { schedule, type ScheduledTask } from 'node-cron';
 import { assertEncryptionKey } from '../crypto';
-import { getSettings } from '../db';
+import { getSettings, seedStorageRules } from '../db';
 import { errorMessage } from '../engine/cancel';
 import * as gristPush from '../grist/push';
 import * as notifier from '../notifications/notifier';
@@ -9,7 +9,7 @@ import { ACTIVE_STATUSES, JOB_KINDS, type JobKind } from '../constants';
 import * as scheduler from './scheduler';
 
 /**
- * Server start-up, called once from `instrumentation.ts`: environment checks, database pragmas, orphan job sweep, notifier, Grist push, scheduler, daily retention. A second call in the same process (dev hot reload) skips the sweep, the queue is still alive and its rows are not orphans.
+ * Server start-up, called once from `instrumentation.ts`: environment checks, database pragmas, default storage rules, orphan job sweep, notifier, Grist push, scheduler, daily retention. A second call in the same process (dev hot reload) skips the sweep, the queue is still alive and its rows are not orphans.
  */
 
 /** Jobs of each kind to keep per site whatever their age. */
@@ -32,6 +32,9 @@ const state: BootState = (globalForBoot.backupBoot ??= { booted: false, retentio
 export async function boot(): Promise<void> {
     checkEnvironment();
     await initDatabase();
+    // Before the scheduler: the first backup must find the rules in place.
+    const seeded = await seedStorageRules();
+    if (seeded > 0) console.log(`[boot] ${seeded} default storage rule(s) added`);
 
     if (!state.booted) {
         const swept = await sweepInterruptedJobs();
