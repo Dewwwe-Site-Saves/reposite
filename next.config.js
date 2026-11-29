@@ -11,6 +11,22 @@ const nextConfig = {
         'ssh2',
         'ssh2-sftp-client',
     ],
+    poweredByHeader: false,
+    // Baseline hardening on every response, whatever the reverse proxy in front adds. A Content-Security-Policy is left out: Next injects inline scripts, which needs nonces and a pass of its own.
+    async headers() {
+        return [
+            {
+                source: '/:path*',
+                headers: [
+                    // No page of the app may be framed: a framed page with a live session is a clickjacking target.
+                    { key: 'X-Frame-Options', value: 'DENY' },
+                    { key: 'X-Content-Type-Options', value: 'nosniff' },
+                    // Links out (GitHub Releases, Grist) do not carry the app's URL.
+                    { key: 'Referrer-Policy', value: 'same-origin' },
+                ],
+            },
+        ];
+    },
 };
 
 export default nextConfig;
