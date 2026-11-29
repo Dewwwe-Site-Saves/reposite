@@ -8,7 +8,8 @@ import { createLocalReader, readInventory, type Inventory } from './inventory';
 import { createLogger } from './logger';
 import { createRemoteFactory, openClient, remoteRootDir, type RemoteClient } from './remote';
 import { updateSharePointItem } from './sharepoint';
-import { GITIGNORE_TEMPLATE, isBackupArtifact, syncFiles } from './sync';
+import { applyStorageRules, patternsFor } from './storage';
+import { isBackupArtifact, syncFiles } from './sync';
 import type {
     BackupOptions,
     RunOutcome,
@@ -17,6 +18,7 @@ import type {
     Logger,
     SharePointConfig,
     SiteConfig,
+    StorageReport,
     SyncStats,
 } from './types';
 
@@ -42,6 +44,7 @@ export async function runBackup(
     let tag: string | null = null;
     let releaseUrl: string | null = null;
     let inventory: Inventory | null = null;
+    let storage: StorageReport | null = null;
     let status: RunOutcome = 'success';
     let errorText: string | null = null;
 
@@ -89,6 +92,7 @@ export async function runBackup(
             mode: options.fullDownload ? 'full' : 'incremental',
             log,
             signal,
+            excludes: patternsFor(options.storageRules, 'exclude'),
         });
         stats.filesDownloaded = sync.downloaded;
         stats.filesUnchanged = sync.unchanged;
@@ -102,7 +106,16 @@ export async function runBackup(
             throwIfAborted(signal);
         }
 
-        // 6 + 7. Snapshot and its Release.
+        // 6. What the local copy holds, and the `.gitignore` block that keeps part of it out of GitHub.
+        storage = applyStorageRules(
+            localRoot,
+            site.webRootPath,
+            options.storageRules,
+            new Set([...sync.downloadedPaths, DUMP_FILE_NAME]),
+            log,
+        );
+
+        // 7 + 8. Snapshot and its Release.
         if (options.skipGit) {
             log.info('Skipping commit and push');
         } else {
@@ -145,7 +158,7 @@ export async function runBackup(
         }
     }
 
-    // 8. Tracking list, only for a complete snapshot.
+    // 9. Tracking list, only for a complete snapshot.
     if (status === 'success' && sharepoint && site.spListItemId) {
         try {
             await updateSharePointItem(sharepoint, site.spListItemId, log);
@@ -169,12 +182,13 @@ export async function runBackup(
         tag,
         releaseUrl,
         inventory,
+        storage,
         errorMessage: errorText,
         log: log.text(),
     };
 }
 
-/** Removes what v1 left in the clone and makes sure the `.gitignore` exists. */
+/** Removes what v1 left in the clone. The `.gitignore` is written after the sync, by `applyStorageRules`. */
 function prepareLocalTree(localRoot: string, site: SiteConfig, log: Logger): void {
     const workflow = path.join(localRoot, LEGACY_WORKFLOW);
     if (fs.existsSync(workflow)) {
@@ -199,12 +213,6 @@ function prepareLocalTree(localRoot: string, site: SiteConfig, log: Logger): voi
                 fs.rmSync(path.join(webRoot, name));
             }
         }
-    }
-
-    const gitignore = path.join(localRoot, '.gitignore');
-    if (!fs.existsSync(gitignore)) {
-        log.info('Adding .gitignore');
-        fs.writeFileSync(gitignore, GITIGNORE_TEMPLATE);
     }
 }
 

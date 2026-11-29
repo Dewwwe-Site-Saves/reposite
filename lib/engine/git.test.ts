@@ -156,6 +156,33 @@ describe('ensureRepo / commitAndTag / push', () => {
         expect(fs.existsSync(path.join(ctx.cwd, 'geo.mmdb'))).toBe(true);
     });
 
+    it('stops tracking a committed file the .gitignore now lists, and keeps it on disk', async () => {
+        await ensureRepo(ctx, bareRepo, log);
+        fs.mkdirSync(path.join(ctx.cwd, 'www/videos'), { recursive: true });
+        fs.writeFileSync(path.join(ctx.cwd, 'www/index.php'), '<?php');
+        fs.writeFileSync(path.join(ctx.cwd, 'www/videos/hero [1].mp4'), 'video');
+        const first = await commitAndTag(ctx, 'Backup 1', '20260903-210509', log);
+        await push(ctx, first.tag, log);
+        expect(bareGit('ls-tree', '-r', '--name-only', 'main')).toContain(
+            'www/videos/hero [1].mp4',
+        );
+
+        fs.writeFileSync(path.join(ctx.cwd, '.gitignore'), '/www/videos/\n');
+        const second = await commitAndTag(ctx, 'Backup 2', '20260903-210510', log);
+        await push(ctx, second.tag, log);
+
+        expect(second.tag).toBe('20260903-210510');
+        expect(bareGit('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual([
+            '.gitignore',
+            'www/index.php',
+        ]);
+        expect(fs.existsSync(path.join(ctx.cwd, 'www/videos/hero [1].mp4'))).toBe(true);
+        // Still in the earlier snapshot.
+        expect(bareGit('ls-tree', '-r', '--name-only', first.tag!)).toContain(
+            'www/videos/hero [1].mp4',
+        );
+    });
+
     it('re-clones when the folder exists without .git', async () => {
         fs.mkdirSync(ctx.cwd, { recursive: true });
         fs.writeFileSync(path.join(ctx.cwd, 'junk.txt'), 'x');

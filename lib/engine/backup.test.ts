@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runBackup } from './backup';
+import { DEFAULT_STORAGE_RULES } from './storage';
 import type { LogEntry, SiteConfig } from './types';
 
 // Remote clients are replaced by the in-memory server; git runs for real on a bare repo.
@@ -103,6 +104,7 @@ afterEach(() => {
 function run(overrides: Partial<Parameters<typeof runBackup>[3]> = {}) {
     return runBackup(site, github, null, {
         localRoot,
+        storageRules: DEFAULT_STORAGE_RULES,
         triggerType: 'manual',
         fullDownload: false,
         skipGit: false,
@@ -198,6 +200,33 @@ describe('runBackup', () => {
         expect(second.tag).toBeNull();
         expect(second.commitSha).toBe(first.commitSha);
         expect(bareGit('tag')).toBe(first.tag);
+    });
+
+    it('keeps the files of a localOnly rule in the local copy and out of GitHub', async () => {
+        const first = await run();
+        expect(first.storage).toMatchObject({ totalFiles: 4, localOnlyFiles: 0 });
+        expect(bareGit('ls-tree', '-r', '--name-only', 'main')).toContain(
+            'www/wp-content/uploads/a.jpg',
+        );
+
+        const second = await run({
+            storageRules: [
+                ...DEFAULT_STORAGE_RULES,
+                { pattern: 'wp-content/uploads/', action: 'localOnly' },
+            ],
+        });
+        expect(second.status).toBe('success');
+        expect(second.storage).toMatchObject({ localOnlyFiles: 1, localOnlyBytes: 4 });
+        expect(bareGit('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual([
+            '.gitignore',
+            'db.sql',
+            'www/index.php',
+            'www/wp-config.php',
+        ]);
+        expect(fs.existsSync(path.join(localRoot, 'www/wp-content/uploads/a.jpg'))).toBe(true);
+        const gitignore = bareGit('show', 'main:.gitignore');
+        expect(gitignore).toContain('/www/wp-content/cache/');
+        expect(gitignore).toContain('/www/wp-content/uploads/');
     });
 
     it('removes leftovers and the legacy workflow before running', async () => {

@@ -56,6 +56,7 @@ vi.mock('../engine/backup', () => ({
             tag: status === 'success' ? '20260904-120000' : null,
             releaseUrl: null,
             inventory: engine.inventory,
+            storage: null,
             errorMessage: status === 'success' ? null : `fake ${status}`,
             log: 'fake log',
         };

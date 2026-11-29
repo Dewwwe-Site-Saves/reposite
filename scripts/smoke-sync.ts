@@ -10,6 +10,7 @@ import { parseArgs } from 'node:util';
 import { getSiteConfig } from '../lib/db';
 import { createLogger } from '../lib/engine/logger';
 import { createRemoteFactory, remoteRootDir } from '../lib/engine/remote';
+import { DEFAULT_EXCLUDES } from '../lib/engine/storage';
 import { planSync, scanRemote, syncFiles } from '../lib/engine/sync';
 import { initDatabase, prisma } from '../lib/prisma';
 
@@ -50,6 +51,7 @@ if (values.sync) {
     const stats = await syncFiles(factory, path.resolve(values.sync), rootDir, {
         mode: 'incremental',
         log,
+        excludes: DEFAULT_EXCLUDES,
     });
     console.log(stats);
 } else {

@@ -12,6 +12,7 @@ import { runBackup } from '../engine/backup';
 import { errorMessage } from '../engine/cancel';
 import { runInventory, type Inventory } from '../engine/inventory';
 import { formatLog } from '../engine/logger';
+import { DEFAULT_STORAGE_RULES } from '../engine/storage';
 import type { LogEntry, SiteConfig } from '../engine/types';
 import { filesDir } from '../paths';
 import { prisma } from '../prisma';
@@ -299,6 +300,8 @@ async function executeBackup(
 
     const result = await runBackup(site, github, sharepoint, {
         localRoot: path.join(filesDir(), site.repo),
+        // The rules are not stored yet: every site gets the defaults.
+        storageRules: DEFAULT_STORAGE_RULES,
         triggerType: row.triggerType as TriggerType,
         fullDownload: row.fullDownload,
         skipGit: row.skipGit,

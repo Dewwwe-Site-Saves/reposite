@@ -156,6 +156,9 @@ export interface CommitResult {
 /**
  * Stages everything and commits with `tag` when the tree changed. With a clean tree no
  * commit and no tag are created, so a run that downloaded nothing leaves no empty snapshot.
+ * Tracked files the `.gitignore` now lists leave the index first: `add --all` never drops
+ * a tracked file by itself, so a new rule or a file grown over GitHub's limit would
+ * otherwise keep being committed. They stay on disk and in the earlier snapshots.
  */
 export async function commitAndTag(
     ctx: GitContext,
@@ -163,6 +166,7 @@ export async function commitAndTag(
     tag: string,
     log: Logger,
 ): Promise<CommitResult> {
+    await untrackIgnored(ctx, log);
     await git(['add', '--all'], ctx);
     const status = await git(['status', '--porcelain'], ctx);
     if (status.trim() === '') {
@@ -175,6 +179,25 @@ export async function commitAndTag(
     const commitSha = await headSha(ctx);
     log.info(`Committed ${commitSha ?? ''} and tagged ${uniqueTag}`);
     return { commitSha, tag: uniqueTag };
+}
+
+/** Paths per `git rm` call, well under any command line limit. */
+const UNTRACK_BATCH = 200;
+
+/** Removes from the index the tracked files that match the `.gitignore`, keeping them on disk. */
+async function untrackIgnored(ctx: GitContext, log: Logger): Promise<void> {
+    const listed = await git(
+        ['ls-files', '-z', '--cached', '--ignored', '--exclude-standard'],
+        ctx,
+    );
+    const paths = listed.split('\0').filter(Boolean);
+    if (paths.length === 0) return;
+    for (let start = 0; start < paths.length; start += UNTRACK_BATCH) {
+        // `:(literal)`: a file name is never read as a glob.
+        const batch = paths.slice(start, start + UNTRACK_BATCH).map((p) => `:(literal)${p}`);
+        await git(['rm', '--cached', '--quiet', '--', ...batch], ctx);
+    }
+    log.info(`No longer tracked, now kept out of GitHub: ${paths.length} files`);
 }
 
 /** `tag`, or `tag-2`, `tag-3`... when a snapshot already took that name (two runs within a second). */

@@ -5,14 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RunCancelledError } from './cancel';
 import { createLogger } from './logger';
 import type { RemoteClientFactory } from './remote/client';
-import {
-    compileExcludes,
-    deleteOrphans,
-    isSafePath,
-    planSync,
-    scanRemote,
-    syncFiles,
-} from './sync';
+import { compilePatterns, DEFAULT_EXCLUDES } from './storage';
+import { deleteOrphans, isSafePath, planSync, scanRemote, syncFiles } from './sync';
 import { FakeRemote } from './testing/fake-remote';
 
 // ============ Fixtures ============
@@ -69,23 +63,23 @@ describe('isSafePath', () => {
     });
 });
 
-describe('compileExcludes', () => {
+describe('compilePatterns', () => {
     it('anchors patterns with a slash at the web root', () => {
-        const excluded = compileExcludes(['wp-content/debug.log']);
+        const excluded = compilePatterns(['wp-content/debug.log']);
         expect(excluded('wp-content/debug.log', false)).toBe(true);
         expect(excluded('wp-content/plugins/x/wp-content/debug.log', false)).toBe(false);
         expect(excluded('wp-content/debug.log.1', false)).toBe(false);
     });
 
     it('matches a bare name at any depth', () => {
-        const excluded = compileExcludes(['error_log']);
+        const excluded = compilePatterns(['error_log']);
         expect(excluded('error_log', false)).toBe(true);
         expect(excluded('wp-admin/includes/error_log', false)).toBe(true);
         expect(excluded('wp-admin/error_log.txt', false)).toBe(false);
     });
 
     it('restricts a trailing slash to directories and matches them exactly', () => {
-        const excluded = compileExcludes(['wp-content/cache/']);
+        const excluded = compilePatterns(['wp-content/cache/']);
         expect(excluded('wp-content/cache', true)).toBe(true);
         expect(excluded('wp-content/cache', false)).toBe(false);
         expect(excluded('wp-content/cache-notes', true)).toBe(false);
@@ -93,7 +87,7 @@ describe('compileExcludes', () => {
     });
 
     it('expands * within one segment and escapes the rest', () => {
-        const excluded = compileExcludes(['wp-content/temp-write-test-*', '*.mmdb']);
+        const excluded = compilePatterns(['wp-content/temp-write-test-*', '*.mmdb']);
         expect(excluded('wp-content/temp-write-test-6a6ff4465a1ad0-99606319', false)).toBe(true);
         expect(excluded('wp-content/temp-write-test-x/y', false)).toBe(false);
         expect(excluded('wp-content/plugins/geo/GeoLite2.mmdb', false)).toBe(true);
@@ -243,6 +237,7 @@ describe('syncFiles', () => {
         const stats = await syncFiles(remote.factory(), localRoot, '/www', {
             mode: 'incremental',
             log,
+            excludes: DEFAULT_EXCLUDES,
         });
         expect(stats).toEqual({
             scanned: 3,
@@ -251,6 +246,11 @@ describe('syncFiles', () => {
             unchanged: 0,
             deleted: 1,
             listErrors: 0,
+            downloadedPaths: expect.arrayContaining([
+                'www/index.php',
+                'www/wp-config.php',
+                'www/wp-content/uploads/a.jpg',
+            ]),
         });
         expect(localFiles()).toEqual([
             'www/index.php',
@@ -266,6 +266,7 @@ describe('syncFiles', () => {
         const stats = await syncFiles(remote.factory(), localRoot, '/www', {
             mode: 'incremental',
             log,
+            excludes: DEFAULT_EXCLUDES,
         });
         expect(stats.scanned).toBe(3);
         expect(stats.deleted).toBe(1);
@@ -290,6 +291,7 @@ describe('syncFiles', () => {
         const stats = await syncFiles(remote.factory(), localRoot, '/www', {
             mode: 'incremental',
             log,
+            excludes: DEFAULT_EXCLUDES,
         });
         expect(stats.listErrors).toBe(1);
         expect(stats.deleted).toBe(0);
@@ -299,7 +301,11 @@ describe('syncFiles', () => {
     it('fails when nothing could be listed', async () => {
         remote.unlistable.add('/www');
         await expect(
-            syncFiles(remote.factory(), localRoot, '/www', { mode: 'incremental', log }),
+            syncFiles(remote.factory(), localRoot, '/www', {
+                mode: 'incremental',
+                log,
+                excludes: DEFAULT_EXCLUDES,
+            }),
         ).rejects.toThrow('Could not list any remote file');
     });
 
@@ -308,6 +314,7 @@ describe('syncFiles', () => {
         const stats = await syncFiles(remote.factory(), localRoot, '/www', {
             mode: 'incremental',
             log,
+            excludes: DEFAULT_EXCLUDES,
         });
         expect(stats.downloaded).toBe(2);
         expect(stats.failed).toBe(1);
@@ -316,7 +323,11 @@ describe('syncFiles', () => {
     it('wipes the local tree before a full download', async () => {
         writeLocal('www/stale.php', 'x');
         writeLocal('.git/HEAD', 'ref');
-        const stats = await syncFiles(remote.factory(), localRoot, '/www', { mode: 'full', log });
+        const stats = await syncFiles(remote.factory(), localRoot, '/www', {
+            mode: 'full',
+            log,
+            excludes: DEFAULT_EXCLUDES,
+        });
         expect(stats.deleted).toBe(1);
         expect(stats.downloaded).toBe(3);
         expect(localFiles()).toEqual([
@@ -331,7 +342,11 @@ describe('syncFiles', () => {
         writeLocal('www/keep.php', 'x');
         remote.unlistable.add('/www/wp-content');
         await expect(
-            syncFiles(remote.factory(), localRoot, '/www', { mode: 'full', log }),
+            syncFiles(remote.factory(), localRoot, '/www', {
+                mode: 'full',
+                log,
+                excludes: DEFAULT_EXCLUDES,
+            }),
         ).rejects.toThrow('Full download aborted');
         expect(localFiles()).toContain('www/keep.php');
     });
@@ -352,7 +367,11 @@ describe('syncFiles', () => {
         };
         remote.unlistable.add('/www');
         await expect(
-            syncFiles(factory, localRoot, '/www', { mode: 'incremental', log }),
+            syncFiles(factory, localRoot, '/www', {
+                mode: 'incremental',
+                log,
+                excludes: DEFAULT_EXCLUDES,
+            }),
         ).rejects.toThrow();
         expect(closed).toBe(2);
     });

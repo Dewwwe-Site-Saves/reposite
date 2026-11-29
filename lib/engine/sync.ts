@@ -3,56 +3,11 @@ import path from 'node:path';
 import { errorMessage, throwIfAborted } from './cancel';
 import type { RemoteClient, RemoteClientFactory, RemoteEntry } from './remote/client';
 import { openClient } from './remote/connect';
+import { compilePatterns, DEFAULT_EXCLUDES, type PathMatcher } from './storage';
 import type { Logger, SyncStats } from './types';
 
 /** Local root entries never touched by the sync (git metadata, the dump, the README). */
 export const PRESERVED = new Set(['.git', '.gitignore', 'README.md', 'db.sql']);
-
-/** Written to the clone when it has no `.gitignore` yet. GitHub refuses files over 100 MB. */
-export const GITIGNORE_TEMPLATE = '# Files GitHub refuses (> 100 MB)\n*.mmdb\n';
-
-/**
- * Remote paths never synced, relative to the web root, with gitignore-like semantics: a pattern containing `/` is anchored at the web root, a bare name matches at any depth, a trailing `/` matches directories only (skipped without being listed), `*` matches within one path segment. Only what is regenerable or foreign to the site belongs here (archives produced by backup plugins, caches, update leftovers, logs): never uploads, plugins, themes or configuration, however large. A site-specific exclusion goes in the `.gitignore` of its repository.
- */
-export const DEFAULT_EXCLUDES = [
-    // Archives produced by backup plugins (UpdraftPlus, All-in-One WP Migration, Duplicator, BackWPup, WPvivid)
-    'wp-content/updraft/',
-    'wp-content/ai1wm-backups/',
-    'wp-content/backups-dup-lite/',
-    'wp-content/backups-dup-pro/',
-    'wp-content/uploads/backwpup-*/',
-    'wp-content/wpvividbackups/',
-    // Page caches (WP Rocket, W3 Total Cache, LiteSpeed Cache, Divi)
-    'wp-content/cache/',
-    'wp-content/litespeed/',
-    'wp-content/et-cache/',
-    // Leftovers of core and plugin updates
-    'wp-content/upgrade/',
-    'wp-content/upgrade-temp-backup/',
-    'wp-content/temp-write-test-*',
-    // Logs
-    'wp-content/debug.log',
-    'error_log',
-];
-
-/** `relPath` is relative to the web root, without leading slash. */
-export type ExcludeMatcher = (relPath: string, isDir: boolean) => boolean;
-
-/** Compiles exclusion patterns (see `DEFAULT_EXCLUDES` for the syntax) into one matcher. */
-export function compileExcludes(patterns: readonly string[]): ExcludeMatcher {
-    const rules = patterns.map((pattern) => {
-        const dirOnly = pattern.endsWith('/');
-        const body = dirOnly ? pattern.slice(0, -1) : pattern;
-        const anchor = body.includes('/') ? '^' : '(^|/)';
-        const source = body
-            .split('*')
-            .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-            .join('[^/]*');
-        return { dirOnly, regex: new RegExp(`${anchor}${source}$`) };
-    });
-    return (relPath, isDir) =>
-        rules.some((rule) => (isDir || !rule.dirOnly) && rule.regex.test(relPath));
-}
 
 export const DUMP_SCRIPT_NAME = 'dewwwe-backup.php';
 export const TOKEN_FILE_NAME = '.dewwwe-backup-token';
@@ -97,7 +52,7 @@ export async function scanRemote(
     rootDir: string,
     log: Logger,
     signal?: AbortSignal,
-    isExcluded: ExcludeMatcher = compileExcludes(DEFAULT_EXCLUDES),
+    isExcluded: PathMatcher = compilePatterns(DEFAULT_EXCLUDES),
 ): Promise<ScanResult> {
     const files: RemoteEntry[] = [];
     const pending: string[] = [rootDir];
@@ -194,6 +149,8 @@ export function planSync(localRoot: string, files: RemoteEntry[], mode: SyncMode
 export interface DownloadStats {
     downloaded: number;
     failed: number;
+    /** Clone-relative paths of the files written. */
+    downloadedPaths: string[];
 }
 
 /** Downloads with one worker per client. A failed file is logged and counted, not fatal. */
@@ -207,17 +164,20 @@ export async function downloadFiles(
     let next = 0;
     let downloaded = 0;
     let failed = 0;
+    const downloadedPaths: string[] = [];
 
     async function worker(client: RemoteClient): Promise<void> {
         for (;;) {
             throwIfAborted(signal);
             const entry = entries[next++];
             if (!entry) return;
-            const localPath = path.join(localRoot, toRelativePath(entry.path));
+            const relPath = toRelativePath(entry.path);
+            const localPath = path.join(localRoot, relPath);
             try {
                 fs.mkdirSync(path.dirname(localPath), { recursive: true });
                 await client.download(entry.path, localPath);
                 downloaded++;
+                downloadedPaths.push(relPath);
                 if (downloaded % 100 === 0)
                     log.info(`  ${downloaded}/${entries.length} downloaded...`);
             } catch (error) {
@@ -228,7 +188,7 @@ export async function downloadFiles(
     }
 
     await Promise.all(clients.slice(0, Math.max(1, entries.length)).map(worker));
-    return { downloaded, failed };
+    return { downloaded, failed, downloadedPaths };
 }
 
 /**
@@ -261,8 +221,13 @@ export interface SyncOptions {
     mode: SyncMode;
     log: Logger;
     signal?: AbortSignal;
-    /** Exclusion patterns relative to the web root, `DEFAULT_EXCLUDES` when omitted. */
-    excludes?: readonly string[];
+    /** Patterns of the `exclude` rules, relative to the web root. */
+    excludes: readonly string[];
+}
+
+export interface SyncResult extends SyncStats {
+    /** Clone-relative paths of the files written by this sync. */
+    downloadedPaths: string[];
 }
 
 /**
@@ -276,9 +241,9 @@ export async function syncFiles(
     localRoot: string,
     rootDir: string,
     options: SyncOptions,
-): Promise<SyncStats> {
+): Promise<SyncResult> {
     const { mode, log, signal } = options;
-    const isExcluded = compileExcludes(options.excludes ?? DEFAULT_EXCLUDES);
+    const isExcluded = compilePatterns(options.excludes);
     const clients = await openPool(factory, log, signal);
     try {
         log.info(`Scanning remote files (${mode})...`);
@@ -297,7 +262,7 @@ export async function syncFiles(
 
         const plan = planSync(localRoot, files, mode);
         log.info(`  ${plan.toDownload.length} files to download, ${plan.unchanged} unchanged`);
-        const { downloaded, failed } = await downloadFiles(
+        const { downloaded, failed, downloadedPaths } = await downloadFiles(
             clients,
             localRoot,
             plan.toDownload,
@@ -316,13 +281,14 @@ export async function syncFiles(
             }
         }
 
-        const stats: SyncStats = {
+        const stats: SyncResult = {
             scanned: files.length,
             downloaded,
             failed,
             unchanged: plan.unchanged,
             deleted,
             listErrors,
+            downloadedPaths,
         };
         log.info(
             `Sync complete: ${downloaded} downloaded, ${plan.unchanged} unchanged, ${deleted} deleted${failed ? `, ${failed} failed` : ''}`,
