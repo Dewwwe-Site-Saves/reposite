@@ -7,20 +7,47 @@ import type { StorageAction, StorageRule } from './types';
 /** `relPath` is relative to the web root, without leading slash. */
 export type PathMatcher = (relPath: string, isDir: boolean) => boolean;
 
+/**
+ * Whether `name`, one folder or file name, matches the literal pieces a pattern segment has around its `*`. Each piece is looked for once, at the first place it fits: a regular expression would instead retry every way of sharing the name between the stars, and a pattern with a handful of them then holds the process for seconds on a single file name.
+ */
+function matchSegment(pieces: readonly string[], name: string): boolean {
+    const first = pieces[0] ?? '';
+    if (pieces.length === 1) return name === first;
+    const last = pieces[pieces.length - 1] ?? '';
+    const end = name.length - last.length;
+    if (end < first.length || !name.startsWith(first) || !name.endsWith(last)) return false;
+    let from = first.length;
+    for (const piece of pieces.slice(1, -1)) {
+        const at = name.indexOf(piece, from);
+        if (at === -1 || at + piece.length > end) return false;
+        from = at + piece.length;
+    }
+    return true;
+}
+
 /** Compiles patterns into one matcher. A directory-only pattern matches the directory itself, not the files under it: callers that walk a tree carry the match down. */
 export function compilePatterns(patterns: readonly string[]): PathMatcher {
     const rules = patterns.map((pattern) => {
         const dirOnly = pattern.endsWith('/');
         const body = dirOnly ? pattern.slice(0, -1) : pattern;
-        const anchor = body.includes('/') ? '^' : '(^|/)';
-        const source = body
-            .split('*')
-            .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-            .join('[^/]*');
-        return { dirOnly, regex: new RegExp(`${anchor}${source}$`) };
+        return {
+            dirOnly,
+            anchored: body.includes('/'),
+            segments: body.split('/').map((segment) => segment.split('*')),
+        };
     });
-    return (relPath, isDir) =>
-        rules.some((rule) => (isDir || !rule.dirOnly) && rule.regex.test(relPath));
+    return (relPath, isDir) => {
+        const names = relPath.split('/');
+        return rules.some((rule) => {
+            if (rule.dirOnly && !isDir) return false;
+            // A bare name is compared with the last name of the path, whatever folder holds it.
+            if (!rule.anchored) return matchSegment(rule.segments[0] ?? [], names.at(-1) ?? '');
+            return (
+                rule.segments.length === names.length &&
+                rule.segments.every((pieces, depth) => matchSegment(pieces, names[depth] ?? ''))
+            );
+        });
+    };
 }
 
 /** Whether `matcher` takes `relPath` in, through the file itself or one of its folders. */

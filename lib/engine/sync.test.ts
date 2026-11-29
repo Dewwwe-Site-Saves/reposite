@@ -94,6 +94,27 @@ describe('compilePatterns', () => {
         expect(excluded('wp-content/plugins/geo/GeoLite2.mmdb', false)).toBe(true);
         expect(excluded('wp-content/plugins/geo/GeoLite2ammdb', false)).toBe(false);
     });
+
+    it('places several * in one name without sharing a character between two pieces', () => {
+        const excluded = compilePatterns(['*-backup-*.zip', 'wp-content/*/cache-*-*/']);
+        expect(excluded('site-backup-2026.zip', false)).toBe(true);
+        expect(excluded('old/-backup-.zip', false)).toBe(true);
+        expect(excluded('site-backup.zip', false)).toBe(false);
+        expect(excluded('wp-content/plugins/cache-a-b', true)).toBe(true);
+        expect(excluded('wp-content/plugins/cache-', true)).toBe(false);
+        expect(excluded('wp-content/plugins/x/cache-a-b', true)).toBe(false);
+        expect(compilePatterns(['ab*ba'])('aba', false)).toBe(false);
+        expect(compilePatterns(['ab*ba'])('abba', false)).toBe(true);
+    });
+
+    it('answers at once for a pattern full of * on a name that almost matches', () => {
+        // A regular expression built from this pattern retries every split of the name: seconds for one file with nine stars, and four times more with each one added.
+        const excluded = compilePatterns([`${'*a'.repeat(30)}*b`]);
+        const start = performance.now();
+        expect(excluded(`wp-content/uploads/${'a'.repeat(250)}.jpg`, false)).toBe(false);
+        expect(excluded(`wp-content/uploads/${'a'.repeat(250)}b`, false)).toBe(true);
+        expect(performance.now() - start).toBeLessThan(500);
+    });
 });
 
 describe('scanRemote', () => {
@@ -389,6 +410,20 @@ describe('syncFiles', () => {
         });
         expect(stats.downloaded).toBe(2);
         expect(stats.failed).toBe(1);
+    });
+
+    it('downloads a file whose name is as long as a file name may be', async () => {
+        // 255 bytes: nothing can be appended to it for the download in progress.
+        const name = `${'a'.repeat(251)}.jpg`;
+        remote.put(`/www/wp-content/uploads/${name}`, 'jpeg');
+        const stats = await syncFiles(remote.factory(), localRoot, '/www', {
+            mode: 'full',
+            log,
+            excludes: DEFAULT_EXCLUDES,
+        });
+
+        expect(stats.failed).toBe(0);
+        expect(localFiles()).toContain(`www/wp-content/uploads/${name}`);
     });
 
     it('keeps the previous copy of a file whose transfer breaks halfway', async () => {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { errorMessage, throwIfAborted } from './cancel';
@@ -31,8 +32,14 @@ export function isBackupArtifact(name: string): boolean {
     return name === DUMP_SCRIPT_NAME || name === TOKEN_FILE_NAME || isRemoteDump(name);
 }
 
-/** Suffix of a download in progress. A file is written next to its destination and renamed once complete: both clients open their target for writing before the first byte arrives, so a transfer that fails would otherwise truncate or delete the copy of the previous backup, and the commit would record that. */
-const PARTIAL_SUFFIX = '.reposite-part';
+/** Start of the name of a download in progress. A file is written next to its destination and renamed once complete: both clients open their target for writing before the first byte arrives, so a transfer that fails would otherwise truncate or delete the copy of the previous backup, and the commit would record that. */
+const PARTIAL_PREFIX = '.reposite-part-';
+
+/** Where a download is written until it is complete: in the folder of the file, so that the rename stays on one filesystem, under a short name derived from the file's own. Appending to the name instead would go over the 255 bytes a file name may take whenever the file's own is close to them, and that file could never be downloaded. */
+function partialPath(localPath: string): string {
+    const digest = createHash('sha256').update(path.basename(localPath)).digest('hex');
+    return path.join(path.dirname(localPath), `${PARTIAL_PREFIX}${digest.slice(0, 16)}`);
+}
 
 /** No traversal, no absolute path: safe to join under the local root. */
 export function isSafePath(relPath: string): boolean {
@@ -255,7 +262,7 @@ export async function downloadFiles(
             if (!entry) return;
             const relPath = toRelativePath(entry.path);
             const localPath = path.join(localRoot, relPath);
-            const partial = `${localPath}${PARTIAL_SUFFIX}`;
+            const partial = partialPath(localPath);
             try {
                 fs.mkdirSync(path.dirname(localPath), { recursive: true });
                 await client.download(entry.path, partial);
