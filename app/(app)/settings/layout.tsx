@@ -32,7 +32,9 @@ function navStatus(settings: SettingsView, storageRules: number): SettingsNavSta
         sharepoint: sharepoint ? { text: 'On', tone: 'on' } : { text: 'Off', tone: 'off' },
         grist: grist ? { text: 'On', tone: 'on' } : { text: 'Off', tone: 'off' },
         notifications:
-            settings.notifyOnError || settings.notifyOnInventoryError
+            settings.notifyOnError ||
+            settings.notifyOnInventoryError ||
+            settings.notifyOnInventoryChange
                 ? { text: 'On', tone: 'on' }
                 : { text: 'Off', tone: 'off' },
         storage: {

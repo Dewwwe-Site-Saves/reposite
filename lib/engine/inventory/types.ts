@@ -31,6 +31,11 @@ export interface WatchedPath {
     type: 'file' | 'dir';
 }
 
+/**
+ * Revision of what the adapters watch. To bump whenever a watch list changes (a folder more, a file name more): the paths a site has stored under another revision are then not compared with the next reading, which would otherwise report as new everything the longer list sees for the first time.
+ */
+export const WATCH_REVISION = 1;
+
 export interface Inventory {
     cms: CmsId;
     /** Version of the CMS core. */

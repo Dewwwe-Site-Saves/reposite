@@ -12,9 +12,11 @@ import type { Role } from './auth';
 import { decrypt, encrypt } from './crypto';
 import { DEFAULT_AUTHOR_NAME } from './engine/git';
 import { DEFAULT_STORAGE_RULES, type DefaultStorageRule } from './engine/storage';
-import type { CmsId, Component, Inventory } from './engine/inventory/types';
+import { WATCH_REVISION } from './engine/inventory/types';
+import type { CmsId, Component, Inventory, WatchedPath } from './engine/inventory/types';
 import type { GristConfig, SiteSnapshot } from './grist/sync';
-import type { ComponentRow } from './inventory';
+import { diffInventory } from './inventory';
+import type { ComponentRow, InventoryChangeEntry, InventoryState } from './inventory';
 import type {
     GithubConfig,
     Protocol,
@@ -29,7 +31,7 @@ import type { MailConfig } from './notifications/mailer';
 import { spCertDir } from './paths';
 import { prisma } from './prisma';
 import { JOB_VIEWS } from './constants';
-import type { AlertType } from './constants';
+import type { AlertType, MailStatus } from './constants';
 import { ACTIVE_STATUSES, SECRET_MASK } from './validation';
 import type {
     ActiveStatus,
@@ -296,12 +298,37 @@ export async function createAlert(input: AlertInput): Promise<number> {
     return created.id;
 }
 
-/** Outcome of the mail that carried these alerts: sent when `error` is null, failed with the reason otherwise. */
-export async function recordAlertMail(ids: number[], error: string | null): Promise<void> {
-    await prisma.alert.updateMany({
-        where: { id: { in: ids } },
-        data: { mailStatus: error === null ? 'sent' : 'failed', mailError: error },
+/** Where the mail of these alerts stands after an attempt, with the reason when it did not leave. */
+export async function recordAlertMail(
+    ids: number[],
+    mailStatus: MailStatus,
+    mailError: string | null = null,
+): Promise<void> {
+    await prisma.alert.updateMany({ where: { id: { in: ids } }, data: { mailStatus, mailError } });
+}
+
+/** An inventory-changed alert that waits for the next recap mail. */
+export interface PendingInventoryChange {
+    id: number;
+    site: { id: number; domain: string };
+    changes: InventoryChangeEntry[];
+}
+
+/** The inventory changes no mail has carried yet, oldest first. */
+export async function listPendingInventoryChanges(): Promise<PendingInventoryChange[]> {
+    const alerts = await prisma.alert.findMany({
+        where: { type: 'inventory-changed', mailStatus: 'pending' },
+        orderBy: { id: 'asc' },
+        select: {
+            id: true,
+            site: { select: { id: true, domain: true } },
+            changes: {
+                orderBy: { id: 'asc' },
+                select: { action: true, type: true, ref: true, name: true, version: true },
+            },
+        },
     });
+    return alerts as PendingInventoryChange[];
 }
 
 // ============ Inventory ============
@@ -311,17 +338,76 @@ export async function saveInventory(
     siteId: number,
     inventory: Inventory,
     readAt: Date,
+    jobId: number,
 ): Promise<void> {
+    const changes = await compareWithStored(siteId, inventory);
+    const { watched } = inventory;
+    // The recap mail is the notifier's business; whether one is due is settled here, with the alert.
+    const mailStatus: MailStatus =
+        changes.length > 0 && (await getSettings()).notifyOnInventoryChange ? 'pending' : 'none';
+
     await prisma.$transaction([
         prisma.site.update({
             where: { id: siteId },
-            data: { cms: inventory.cms, cmsVersion: inventory.version, inventoryAt: readAt },
+            data: {
+                cms: inventory.cms,
+                cmsVersion: inventory.version,
+                inventoryAt: readAt,
+                ...(watched && { watchRevision: WATCH_REVISION }),
+            },
         }),
         prisma.siteComponent.deleteMany({ where: { siteId } }),
         prisma.siteComponent.createMany({
             data: inventory.components.map((component) => ({ siteId, ...component })),
         }),
+        // A reading that did not look at the watched paths leaves the stored ones as they are.
+        ...(watched
+            ? [
+                  prisma.siteWatchedPath.deleteMany({ where: { siteId } }),
+                  prisma.siteWatchedPath.createMany({
+                      data: watched.map((entry) => ({ siteId, ...entry })),
+                  }),
+              ]
+            : []),
+        ...(changes.length > 0
+            ? [
+                  prisma.alert.create({
+                      data: {
+                          siteId,
+                          jobId,
+                          type: 'inventory-changed' satisfies AlertType,
+                          mailStatus,
+                          changes: { create: changes },
+                      },
+                  }),
+              ]
+            : []),
     ]);
+}
+
+/**
+ * What the inventory just read changes to the one stored for the site. Nothing for a first inventory, and nothing about the watched paths while the site has none stored under the current watch list: there is nothing to compare with, and everything would look new. Read before the transaction of `saveInventory`, not inside it: a site has one job at a time, so nothing else writes its inventory in between.
+ */
+async function compareWithStored(
+    siteId: number,
+    inventory: Inventory,
+): Promise<InventoryChangeEntry[]> {
+    const site = await prisma.site.findUniqueOrThrow({
+        where: { id: siteId },
+        select: {
+            inventoryAt: true,
+            watchRevision: true,
+            components: { select: { type: true, slug: true, name: true, version: true } },
+            watchedPaths: { select: { path: true, type: true } },
+        },
+    });
+    if (!site.inventoryAt) return [];
+    const stored: InventoryState = {
+        components: site.components as Component[],
+        watched:
+            site.watchRevision === WATCH_REVISION ? (site.watchedPaths as WatchedPath[]) : null,
+    };
+    return diffInventory(stored, inventory);
 }
 
 /** The components of the last complete inventory, by type then slug. */

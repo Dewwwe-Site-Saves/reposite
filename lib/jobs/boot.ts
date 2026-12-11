@@ -5,7 +5,7 @@ import { errorMessage } from '../engine/cancel';
 import * as gristPush from '../grist/push';
 import * as notifier from '../notifications/notifier';
 import { initDatabase, prisma } from '../prisma';
-import { ACTIVE_STATUSES, JOB_KINDS, type JobKind } from '../constants';
+import { ACTIVE_STATUSES, INTERRUPTED_MESSAGE, JOB_KINDS, type JobKind } from '../constants';
 import * as scheduler from './scheduler';
 
 /**
@@ -92,7 +92,7 @@ export async function sweepInterruptedJobs(): Promise<notifier.InterruptedBackup
         data: {
             status: 'error',
             finishedAt: new Date(),
-            errorMessage: 'Interrupted by server restart',
+            errorMessage: INTERRUPTED_MESSAGE,
         },
     });
     return rows

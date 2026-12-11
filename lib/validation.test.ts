@@ -171,6 +171,16 @@ describe('settingsSchema', () => {
         expect(paths).toEqual(['notifyTo', 'smtpFrom', 'smtpHost']);
     });
 
+    it('asks for the same SMTP block when only the inventory changes are switched on', () => {
+        const result = settingsSchema.safeParse({ ...base, notifyOnInventoryChange: true });
+        expect(result.success).toBe(false);
+        expect(result.error?.issues.map((issue) => issue.path.join('.')).sort()).toEqual([
+            'notifyTo',
+            'smtpFrom',
+            'smtpHost',
+        ]);
+    });
+
     it('asks for the same SMTP block when only the inventory alerts are switched on', () => {
         const result = settingsSchema.safeParse({ ...base, notifyOnInventoryError: true });
         expect(result.success).toBe(false);

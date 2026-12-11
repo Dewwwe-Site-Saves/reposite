@@ -295,7 +295,7 @@ async function run(row: PendingRow, job: RunningJob): Promise<void> {
         // updateMany rather than update: deleting the site cascades to the row while it runs.
         await prisma.job.updateMany({ where: { id: jobId }, data: execution.final });
         if (execution.inventory) {
-            await storeInventory(row.siteId, execution.inventory, execution.final.finishedAt);
+            await storeInventory(row, execution.inventory, execution.final.finishedAt);
         }
         // Successful backups only, like the stats the pages show next to the list (`getSiteStats`): the list of a failed run would sit under the date and the totals of another backup.
         if (execution.storage && status === 'success') {
@@ -384,10 +384,10 @@ async function storeLargeFiles(siteId: number, report: StorageReport): Promise<v
 }
 
 /** The job row already carries the outcome of the run: an inventory that cannot be stored (the site was deleted meanwhile) is logged, it does not turn the job into a failure. */
-async function storeInventory(siteId: number, inventory: Inventory, readAt: Date): Promise<void> {
+async function storeInventory(row: PendingRow, inventory: Inventory, readAt: Date): Promise<void> {
     try {
-        await saveInventory(siteId, inventory, readAt);
+        await saveInventory(row.siteId, inventory, readAt, row.id);
     } catch (error) {
-        console.error(`[queue] site ${siteId}: inventory not stored: ${errorMessage(error)}`);
+        console.error(`[queue] site ${row.siteId}: inventory not stored: ${errorMessage(error)}`);
     }
 }

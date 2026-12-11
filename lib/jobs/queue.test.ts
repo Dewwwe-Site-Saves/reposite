@@ -163,12 +163,21 @@ beforeEach(async () => {
     engine.inventoryRun = null;
     engine.inventoryRuns = 0;
     engine.storage = null;
+    await prisma.alert.deleteMany();
     await prisma.job.deleteMany();
     await prisma.siteComponent.deleteMany();
+    await prisma.siteWatchedPath.deleteMany();
+    // A site that was never inventoried: the first reading of a test has nothing to be compared with.
+    await prisma.site.updateMany({ data: { inventoryAt: null, watchRevision: 0 } });
     await getSettings();
     await prisma.settings.update({
         where: { id: 1 },
-        data: { concurrency: 2, githubEmail: 'bot@example.com', githubTokenEnc: encrypt('tok') },
+        data: {
+            concurrency: 2,
+            githubEmail: 'bot@example.com',
+            githubTokenEnc: encrypt('tok'),
+            notifyOnInventoryChange: false,
+        },
     });
 });
 
@@ -287,6 +296,14 @@ describe('worker', () => {
 });
 
 describe('inventory', () => {
+    /** A component as an inventory change names it. */
+    const change = (component: Inventory['components'][number]) => ({
+        type: component.type,
+        ref: component.slug,
+        name: component.name,
+        version: component.version,
+    });
+
     const inventory: Inventory = {
         cms: 'wordpress',
         version: '6.4.3',
@@ -296,6 +313,43 @@ describe('inventory', () => {
         ],
         watched: null,
     };
+
+    const seo = { type: 'plugin', slug: 'seo', name: 'SEO Pack', version: '21.5' } as const;
+    const index = { path: 'index.php', type: 'file' } as const;
+    const shell = { path: 'wp-content/uploads/shell.php', type: 'file' } as const;
+
+    /** Runs one inventory job that reads `read` and returns its id. */
+    async function runInventoryOf(siteId: number, read: Inventory): Promise<number> {
+        engine.inventoryRun = read;
+        const id = await queue.enqueue(siteId, { kind: 'inventory' });
+        await waitDone(id);
+        return id;
+    }
+
+    function watchedPaths(siteId: number) {
+        return prisma.siteWatchedPath.findMany({
+            where: { siteId },
+            orderBy: { path: 'asc' },
+            select: { path: true, type: true },
+        });
+    }
+
+    function changeAlerts() {
+        return prisma.alert.findMany({
+            orderBy: { id: 'asc' },
+            select: {
+                siteId: true,
+                jobId: true,
+                type: true,
+                message: true,
+                mailStatus: true,
+                changes: {
+                    orderBy: { id: 'asc' },
+                    select: { action: true, type: true, ref: true, name: true, version: true },
+                },
+            },
+        });
+    }
 
     async function stored(siteId: number) {
         const site = await prisma.site.findUniqueOrThrow({
@@ -372,6 +426,90 @@ describe('inventory', () => {
         expect(site.cmsVersion).toBe('6.5');
         expect(components).toEqual([
             { type: 'plugin', slug: 'forms', name: 'Forms', version: '2.2.0' },
+        ]);
+    });
+
+    it('raises no alert for the first inventory of a site, and stores its watched paths', async () => {
+        await runInventoryOf(siteA, { ...inventory, watched: [index] });
+
+        expect(await changeAlerts()).toEqual([]);
+        expect(await watchedPaths(siteA)).toEqual([index]);
+    });
+
+    it('raises one alert with what appeared and what went since the previous inventory', async () => {
+        await runInventoryOf(siteA, { ...inventory, watched: [index] });
+        const id = await runInventoryOf(siteA, {
+            ...inventory,
+            components: [inventory.components[0]!, seo],
+            watched: [index, shell],
+        });
+
+        expect(await changeAlerts()).toEqual([
+            {
+                siteId: siteA,
+                jobId: id,
+                type: 'inventory-changed',
+                message: null,
+                mailStatus: 'none',
+                changes: [
+                    { action: 'added', ...change(seo) },
+                    { action: 'removed', ...change(inventory.components[1]!) },
+                    { action: 'added', type: 'file', ref: shell.path, name: null, version: null },
+                ],
+            },
+        ]);
+        expect(await watchedPaths(siteA)).toEqual([index, shell]);
+    });
+
+    it('leaves the alert waiting for the recap mail when its switch is on', async () => {
+        await prisma.settings.update({
+            where: { id: 1 },
+            data: { notifyOnInventoryChange: true },
+        });
+        await runInventoryOf(siteA, inventory);
+        await runInventoryOf(siteA, { ...inventory, components: [] });
+
+        expect(await changeAlerts()).toMatchObject([{ mailStatus: 'pending' }]);
+    });
+
+    it('raises nothing for an inventory that only moved a version', async () => {
+        await runInventoryOf(siteA, { ...inventory, watched: [index] });
+        await runInventoryOf(siteA, {
+            ...inventory,
+            version: '6.5',
+            components: inventory.components.map((component) => ({ ...component, version: '9' })),
+            watched: [index],
+        });
+
+        expect(await changeAlerts()).toEqual([]);
+    });
+
+    it('stores a first list of watched paths without calling it a change', async () => {
+        // An inventory from before the paths were watched, or one a backup read.
+        await runInventoryOf(siteA, inventory);
+        await runInventoryOf(siteA, { ...inventory, watched: [index, shell] });
+
+        expect(await changeAlerts()).toEqual([]);
+        expect(await watchedPaths(siteA)).toEqual([index, shell]);
+
+        // From then on they are compared.
+        await runInventoryOf(siteA, { ...inventory, watched: [index] });
+        expect(await changeAlerts()).toMatchObject([
+            { changes: [{ action: 'removed', type: 'file', ref: shell.path }] },
+        ]);
+    });
+
+    it('keeps the watched paths when a backup reads the inventory, and still compares the components', async () => {
+        await runInventoryOf(siteB, { ...inventory, watched: [index] });
+        engine.inventory = { ...inventory, components: [inventory.components[0]!] };
+        const id = await queue.enqueue(siteB);
+        await waitStarted(1);
+        releaseNext();
+        await waitDone(id);
+
+        expect(await watchedPaths(siteB)).toEqual([index]);
+        expect(await changeAlerts()).toMatchObject([
+            { jobId: id, changes: [{ action: 'removed', type: 'theme', ref: 'classic' }] },
         ]);
     });
 

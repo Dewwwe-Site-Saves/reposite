@@ -28,14 +28,15 @@ const SMTP = {
     smtpFrom: 'reposite@example.com',
 };
 
-async function createJob(status: string, kind = 'backup'): Promise<number> {
+async function createJob(status: string, kind = 'backup', domain = 'site.test'): Promise<number> {
+    const repo = domain.replace('.', '-');
     const site = await prisma.site.upsert({
-        where: { domain: 'site.test' },
+        where: { domain },
         update: {},
         create: {
-            domain: 'site.test',
-            repo: 'site-test',
-            repoUrl: 'https://github.com/acme/site-test.git',
+            domain,
+            repo,
+            repoUrl: `https://github.com/acme/${repo}.git`,
             host: 'ftp.example.com',
             port: 21,
             username: 'user',
@@ -199,6 +200,19 @@ describe('notifyJobFailed, inventory', () => {
         expect(await notifier.notifyJobFailed(again)).toBe(true);
     });
 
+    it('does not take a run the restart interrupted for a failure of the site', async () => {
+        await createJob('success', 'inventory');
+        const swept = await createJob('error', 'inventory');
+        await prisma.job.update({
+            where: { id: swept },
+            data: { errorMessage: 'Interrupted by server restart' },
+        });
+        const failed = await createJob('error', 'inventory');
+
+        expect(await notifier.notifyJobFailed(failed)).toBe(true);
+        expect(await alerts()).toMatchObject([{ jobId: failed, type: 'inventory-failed' }]);
+    });
+
     it('looks past cancelled runs and past backups when judging the series', async () => {
         await createJob('error', 'inventory');
         await createJob('cancelled', 'inventory');
@@ -251,7 +265,134 @@ describe('notifyInterrupted', () => {
     });
 });
 
+describe('notifyInventoryChanges', () => {
+    const added = { action: 'added', type: 'plugin', ref: 'forms', name: 'Forms', version: '2.1' };
+    const gone = { action: 'removed', type: 'file', ref: 'old.php', name: null, version: null };
+
+    /** An inventory-changed alert as `saveInventory` writes it with the switch on. */
+    async function changed(domain: string, changes: object[], mailStatus = 'pending') {
+        const jobId = await createJob('success', 'inventory', domain);
+        const { siteId } = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
+        await prisma.alert.create({
+            data: {
+                siteId,
+                jobId,
+                type: 'inventory-changed',
+                mailStatus,
+                changes: { create: changes as never },
+            },
+        });
+    }
+
+    beforeEach(async () => {
+        await prisma.settings.update({
+            where: { id: 1 },
+            data: { notifyOnError: false, notifyOnInventoryChange: true },
+        });
+    });
+
+    it('sends one mail for every site that changed, in the order of their names', async () => {
+        await changed('site.test', [added]);
+        await changed('blog.test', [gone]);
+        await changed('site.test', [gone]);
+
+        expect(await notifier.notifyInventoryChanges()).toBe(true);
+
+        expect(sent).toHaveLength(1);
+        const { mail } = sent[0]!;
+        expect(mail.subject).toBe('[Reposite] Inventory changed on 2 sites');
+        expect(mail.text).toContain(
+            ['blog.test', '- File: old.php', '', 'site.test', '+ Plugin: Forms 2.1 (forms)'].join(
+                '\n',
+            ),
+        );
+        expect(mail.text).toContain('+ Plugin: Forms 2.1 (forms)\n- File: old.php');
+        expect(await alerts()).toMatchObject([
+            { mailStatus: 'sent' },
+            { mailStatus: 'sent' },
+            { mailStatus: 'sent' },
+        ]);
+    });
+
+    it('sends nothing twice, and nothing for an alert raised with the switch off', async () => {
+        await changed('site.test', [added]);
+        await changed('blog.test', [gone], 'none');
+
+        expect(await notifier.notifyInventoryChanges()).toBe(true);
+        expect(await notifier.notifyInventoryChanges()).toBe(false);
+
+        expect(sent).toHaveLength(1);
+        expect(sent[0]!.mail.subject).toBe('[Reposite] Inventory changed: site.test');
+    });
+
+    it('keeps the alerts waiting, with the reason, when the recap cannot be sent', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        await changed('site.test', [added]);
+        const refused = async () => {
+            throw new Error('Connection refused');
+        };
+
+        expect(await notifier.notifyInventoryChanges(refused)).toBe(false);
+        expect(await alerts()).toMatchObject([
+            { mailStatus: 'pending', mailError: 'Connection refused' },
+        ]);
+
+        // The next recap carries them, along with what changed since.
+        await changed('blog.test', [gone]);
+        expect(await notifier.notifyInventoryChanges()).toBe(true);
+        expect(sent[0]!.mail.subject).toBe('[Reposite] Inventory changed on 2 sites');
+        expect(await alerts()).toMatchObject([
+            { mailStatus: 'sent', mailError: null },
+            { mailStatus: 'sent', mailError: null },
+        ]);
+        error.mockRestore();
+    });
+
+    it('settles without a mail the alerts still waiting once the switch is off', async () => {
+        await changed('site.test', [added]);
+        await prisma.settings.update({
+            where: { id: 1 },
+            data: { notifyOnInventoryChange: false },
+        });
+
+        expect(await notifier.notifyInventoryChanges()).toBe(false);
+
+        expect(sent).toHaveLength(0);
+        expect(await alerts()).toMatchObject([{ mailStatus: 'none' }]);
+    });
+});
+
 describe('start', () => {
+    it('sends the recap of the inventory changes once no job is left in the queue', async () => {
+        notifier.start();
+        await prisma.settings.update({
+            where: { id: 1 },
+            data: { notifyOnInventoryChange: true },
+        });
+        const first = await createJob('success', 'inventory');
+        const { siteId } = await prisma.job.findUniqueOrThrow({ where: { id: first } });
+        await prisma.alert.create({
+            data: {
+                siteId,
+                jobId: first,
+                type: 'inventory-changed',
+                mailStatus: 'pending',
+                changes: { create: [{ action: 'added', type: 'dir', ref: 'wp-content/x' }] },
+            },
+        });
+        const second = await createJob('running', 'inventory', 'blog.test');
+
+        // Another inventory is still running: the recap waits for it.
+        queue.events.emit('done', { jobId: first, status: 'success' });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(sent).toHaveLength(0);
+
+        await prisma.job.update({ where: { id: second }, data: { status: 'success' } });
+        queue.events.emit('done', { jobId: second, status: 'success' });
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0]!.mail.text).toContain('+ Folder: wp-content/x');
+    });
+
     it('reacts to the done event of a failed backup, once even when called twice', async () => {
         notifier.start();
         notifier.start();

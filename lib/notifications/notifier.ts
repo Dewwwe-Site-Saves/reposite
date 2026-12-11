@@ -1,28 +1,52 @@
-import type { JobKind } from '../constants';
-import { createAlert, getMailConfig, getSettings, recordAlertMail } from '../db';
+import { ACTIVE_STATUSES, INTERRUPTED_MESSAGE, type JobKind } from '../constants';
+import {
+    createAlert,
+    getMailConfig,
+    getSettings,
+    listPendingInventoryChanges,
+    recordAlertMail,
+} from '../db';
 import { errorMessage } from '../engine/cancel';
 import { appUrl } from '../env';
 import { events, type DoneEvent } from '../jobs/queue';
 import { prisma } from '../prisma';
 import { sendMail, type MailSender, type SendResult } from './mailer';
-import { failureMail, interruptedMail } from './templates';
+import { failureMail, interruptedMail, inventoryChangesMail } from './templates';
 
 /**
- * Turns queue outcomes into alerts, and alerts into mails. `start` subscribes once to the queue's `done` event (process-wide flag, like the queue itself); the boot hook calls it. The alert is written first, whatever the switches say: they decide about the mail alone. A mail that cannot be sent never affects a run and is not tried again; the reason goes to the console and onto the alert, where the Alerts page shows it.
+ * Turns queue outcomes into alerts, and alerts into mails. `start` subscribes once to the queue's `done` event (process-wide flag, like the queue itself); the boot hook calls it. The alert is written first, whatever the switches say: they decide about the mail alone. A mail that cannot be sent never affects a run: the reason goes to the console and onto the alert, where the Alerts page shows it. The mail of a failure is not tried again; the recap of the inventory changes is, since its alerts wait for the next one.
  */
 
-const globalForNotifier = globalThis as unknown as { backupNotifier?: { started: boolean } };
-const state = (globalForNotifier.backupNotifier ??= { started: false });
+interface NotifierState {
+    started: boolean;
+    /** Recaps go out one at a time: two jobs ending together would each find the same alerts waiting. */
+    recap: Promise<unknown>;
+}
+
+const globalForNotifier = globalThis as unknown as { backupNotifier?: NotifierState };
+const state = (globalForNotifier.backupNotifier ??= { started: false, recap: Promise.resolve() });
 
 export function start(): void {
     if (state.started) return;
     state.started = true;
     events.on('done', (event: DoneEvent) => {
-        if (event.status !== 'error') return;
-        notifyJobFailed(event.jobId).catch((error) => {
-            console.error(`[notify] job ${event.jobId}: ${errorMessage(error)}`);
-        });
+        if (event.status === 'error') {
+            notifyJobFailed(event.jobId).catch((error) => {
+                console.error(`[notify] job ${event.jobId}: ${errorMessage(error)}`);
+            });
+        }
+        const recap = () =>
+            recapWhenIdle().catch((error) => {
+                console.error(`[notify] inventory changes: ${errorMessage(error)}`);
+            });
+        state.recap = state.recap.then(recap, recap);
     });
+}
+
+/** The recap waits for the queue to empty, so the inventories of a night make one mail and not one each. */
+async function recapWhenIdle(): Promise<void> {
+    const active = await prisma.job.count({ where: { status: { in: [...ACTIVE_STATUSES] } } });
+    if (active === 0) await notifyInventoryChanges();
 }
 
 /**
@@ -52,7 +76,7 @@ export async function notifyJobFailed(
     });
     if (!config) return false;
 
-    return deliver([alertId], `${kind} ${jobId}`, () =>
+    return deliver([alertId], `${kind} ${jobId}`, 'failed', () =>
         send(
             config,
             failureMail({
@@ -73,10 +97,52 @@ export async function notifyJobFailed(
     );
 }
 
-/** Sends the mail that carries these alerts and writes on them what became of it. Never rejects for a mail that could not be sent. */
+/**
+ * One mail for every inventory change no mail has carried yet, site by site. Mailed under `Settings.notifyOnInventoryChange`; `start` calls it each time the queue empties. A recap that cannot be sent leaves its alerts waiting for the next one, with the reason on them. Alerts still waiting when the switch has been turned off are settled without a mail. Returns whether a mail left.
+ */
+export async function notifyInventoryChanges(send: MailSender = sendMail): Promise<boolean> {
+    const pending = await listPendingInventoryChanges();
+    if (pending.length === 0) return false;
+    const alertIds = pending.map((alert) => alert.id);
+    const settings = await getSettings();
+    const config = settings.notifyOnInventoryChange ? await getMailConfig(settings) : null;
+    if (!config) {
+        await recordAlertMail(alertIds, 'none');
+        return false;
+    }
+
+    // Two alerts of one site (a recap that failed in between) read as one list, oldest change first.
+    const sites = new Map<
+        number,
+        { siteId: number; domain: string; changes: (typeof pending)[number]['changes'] }
+    >();
+    for (const alert of pending) {
+        const site = sites.get(alert.site.id);
+        if (site) site.changes.push(...alert.changes);
+        else {
+            sites.set(alert.site.id, {
+                siteId: alert.site.id,
+                domain: alert.site.domain,
+                changes: [...alert.changes],
+            });
+        }
+    }
+    return deliver(alertIds, 'inventory changes', 'pending', () =>
+        send(
+            config,
+            inventoryChangesMail({
+                sites: [...sites.values()].sort((a, b) => a.domain.localeCompare(b.domain, 'en')),
+                appUrl: appUrl(),
+            }),
+        ),
+    );
+}
+
+/** Sends the mail that carries these alerts and writes on them what became of it: `sent`, or `onFailure` with the reason. Never rejects for a mail that could not be sent. */
 async function deliver(
     alertIds: number[],
     what: string,
+    onFailure: 'failed' | 'pending',
     send: () => Promise<SendResult>,
 ): Promise<boolean> {
     let error: string | null = null;
@@ -86,11 +152,11 @@ async function deliver(
         error = errorMessage(cause);
         console.error(`[notify] ${what}: mail not sent: ${error}`);
     }
-    await recordAlertMail(alertIds, error);
+    await recordAlertMail(alertIds, error === null ? 'sent' : onFailure, error);
     return error === null;
 }
 
-/** The inventory run of the site that finished just before this one, cancelled runs aside: they say nothing about the site. */
+/** The inventory run of the site that finished just before this one, aside from the cancelled ones and those a restart interrupted: they say nothing about the site. */
 async function previousInventoryFailed(siteId: number, jobId: number): Promise<boolean> {
     const previous = await prisma.job.findFirst({
         where: {
@@ -98,6 +164,8 @@ async function previousInventoryFailed(siteId: number, jobId: number): Promise<b
             kind: 'inventory',
             id: { lt: jobId },
             status: { in: ['success', 'error'] },
+            // Spelled with the null case: `not` alone leaves out the rows without a message, every success among them.
+            OR: [{ errorMessage: null }, { errorMessage: { not: INTERRUPTED_MESSAGE } }],
         },
         orderBy: { id: 'desc' },
         select: { status: true },
@@ -143,7 +211,7 @@ export async function notifyInterrupted(
     }
     if (!config) return false;
 
-    return deliver(alertIds, 'interrupted', () =>
+    return deliver(alertIds, 'interrupted', 'failed', () =>
         send(
             config,
             interruptedMail({

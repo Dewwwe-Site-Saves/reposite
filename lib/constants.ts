@@ -52,5 +52,8 @@ export function isActive(status: string): status is ActiveStatus {
     return (ACTIVE_STATUSES as readonly string[]).includes(status);
 }
 
+/** `Job.errorMessage` of a run the boot sweep failed because the previous process left it unfinished. It says nothing about the site. */
+export const INTERRUPTED_MESSAGE = 'Interrupted by server restart';
+
 /** What the API returns in place of a stored secret. Sending it back leaves the secret unchanged. */
 export const SECRET_MASK = '••••••';

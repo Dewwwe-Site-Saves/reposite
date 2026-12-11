@@ -29,6 +29,7 @@ export interface SettingsFormValues {
     inventoryRetentionDays: string;
     notifyOnError: boolean;
     notifyOnInventoryError: boolean;
+    notifyOnInventoryChange: boolean;
     notifyTo: string;
     smtpHost: string;
     smtpPort: string;
@@ -62,6 +63,7 @@ export function toFormValues(settings: SettingsView): SettingsFormValues {
         inventoryRetentionDays: String(settings.inventoryRetentionDays),
         notifyOnError: settings.notifyOnError,
         notifyOnInventoryError: settings.notifyOnInventoryError,
+        notifyOnInventoryChange: settings.notifyOnInventoryChange,
         notifyTo: settings.notifyTo ?? '',
         smtpHost: settings.smtpHost ?? '',
         smtpPort: String(settings.smtpPort),

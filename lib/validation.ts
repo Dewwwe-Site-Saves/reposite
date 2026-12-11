@@ -214,11 +214,14 @@ export const settingsSchema = z
         inventoryRetentionDays: z.number().int().min(1).max(3650),
         notifyOnError: z.boolean().default(false),
         notifyOnInventoryError: z.boolean().default(false),
+        notifyOnInventoryChange: z.boolean().default(false),
         ...smtpFields,
     })
     .superRefine((data, ctx) => {
         // Notifications can only be switched on with a complete SMTP block: a silent misconfiguration would defeat the point.
-        if (!data.notifyOnError && !data.notifyOnInventoryError) return;
+        if (!data.notifyOnError && !data.notifyOnInventoryError && !data.notifyOnInventoryChange) {
+            return;
+        }
         const missing = (['smtpHost', 'smtpFrom', 'notifyTo'] as const).filter((key) => !data[key]);
         for (const key of missing) {
             ctx.addIssue({

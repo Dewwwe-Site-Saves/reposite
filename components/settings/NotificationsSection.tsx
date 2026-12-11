@@ -126,6 +126,13 @@ export function NotificationsSection({ settings }: { settings: SettingsView }) {
                     checked={form.notifyOnInventoryError}
                     onCheckedChange={(checked) => update('notifyOnInventoryError', checked)}
                 />
+                <ToggleRow
+                    id="notifyOnInventoryChange"
+                    title="Inventory Changes"
+                    description="Send one email for all sites when the daily inventory finds a plugin, a theme, a script or a folder that appeared or went. Read on the live sites, independently of the backups."
+                    checked={form.notifyOnInventoryChange}
+                    onCheckedChange={(checked) => update('notifyOnInventoryChange', checked)}
+                />
 
                 {/* Host, port and protocol keep the widths of the design: 413 / 180 / 219 of 876. */}
                 <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-[413fr_180fr_219fr]">
