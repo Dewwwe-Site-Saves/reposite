@@ -2,13 +2,20 @@ name: Build and push Docker image
 
 # main -> :staging, version tags -> :latest and :X.Y.Z, pull requests build without pushing.
 # workflow_dispatch from any branch pushes a :<branch> tag, to try an image on the host before tagging.
+# A push to main that only touches what .dockerignore keeps out of the image builds nothing. Path filters do not apply to tags: a version tag always builds.
 on:
     push:
         branches: [main]
         tags: ['v*.*.*']
+        paths-ignore: ['**.md', '.vscode/**', '.claude/**']
     pull_request:
         branches: [main]
     workflow_dispatch:
+
+# On main only the last push is built: a newer one cancels the build of the previous, whose :staging image it would replace minutes later. Every other ref has a group of its own and nothing cancels it, a version tag least of all.
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 env:
     REGISTRY: ghcr.io
@@ -63,8 +70,7 @@ jobs:
                   push: ${{ github.event_name != 'pull_request' }}
                   tags: ${{ steps.meta.outputs.tags }}
                   labels: ${{ steps.meta.outputs.labels }}
-                  cache-from: type=gha
-                  cache-to: type=gha,mode=max
+                  # No layer cache on purpose: sending the layers to the Actions cache took 40 s to 3 min per build, more than the install and the build it saved (about 45 s), and a version tag never reused it.
 
             # Version tags only: the host moves when a release is tagged, never on a push to main.
             # The URL is an Arcane webhook of type "redeploy" (an "update" one does nothing here), reachable from GitHub. Without the secret the step does nothing.

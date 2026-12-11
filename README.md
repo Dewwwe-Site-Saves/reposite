@@ -216,7 +216,7 @@ Open `http://localhost:8484`, create a document with the two tables (or import a
 
 ## Deploy (Docker)
 
-The image is built by GitHub Actions and published on GHCR as `ghcr.io/dewwwe-site-saves/reposite`: `staging` on every push to `main`, `latest` and `X.Y.Z` on version tags, `<branch>` when the workflow is run by hand. It runs as an Arcane project whose compose file is [docker-compose.yml](./docker-compose.yml), unchanged; any Compose-based manager works the same way. The project's `.env` carries everything host-specific:
+The image is built by GitHub Actions and published on GHCR as `ghcr.io/dewwwe-site-saves/reposite`: `staging` on every push to `main` that changes more than documentation, `latest` and `X.Y.Z` on version tags, `<branch>` when the workflow is run by hand. It runs as an Arcane project whose compose file is [docker-compose.yml](./docker-compose.yml), unchanged; any Compose-based manager works the same way. The project's `.env` carries everything host-specific:
 
 - `ENCRYPTION_KEY`, `SESSION_SECRET` — `openssl rand -hex 32` each
 - `REPOSITE_DATA` — host directory mounted on `/data`

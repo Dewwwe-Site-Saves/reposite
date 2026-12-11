@@ -1,7 +1,9 @@
 name: CI
 
+# Branches only: a version tag points at a commit that was checked when it was pushed to its branch.
 on:
     push:
+        branches: ['**']
     pull_request:
 
 jobs:
