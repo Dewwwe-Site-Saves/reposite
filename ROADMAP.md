@@ -21,9 +21,8 @@ Everything below is code that exists and is covered by tests, but has not yet be
 
 ## Checks pending on the workflows
 
-The workflows changed on 2026-12-11: no layer cache for the image, no image for a push that only touches documentation, no CI on a tag, one `staging` build at a time. Seen since: a push to `main` runs CI and one image build, in about two minutes where it took four. Left to see:
+The workflows changed on 2026-12-11: no layer cache for the image, no image for a push that only touches documentation, no CI on a tag, one `staging` build at a time. Seen since: a push to `main` runs CI and one image build, in about two minutes where it took four, and a push that only touches `.md` files runs CI alone. Left to see:
 
-- [ ] A push that only touches `.md` files runs CI and builds no image
 - [ ] Two pushes to `main` in a row: the image build of the first ends as cancelled, and `staging` is the second
 - [ ] The next version tag: no CI run, an image build of about two minutes, the Release with the version once in its title, then the redeploy. GitHub does not apply path filters to a tag; if the tag builds no image all the same, `paths-ignore` is to remove from `docker-build-push.yml`, and the workflow can be run by hand in the meantime
 
