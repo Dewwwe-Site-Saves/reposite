@@ -91,7 +91,14 @@ export function Sidebar({
                                     </span>
                                 )}
                                 {link.href === '/alerts' && openAlertCount > 0 && (
-                                    <span className="rounded-sm bg-destructive-tint px-2 py-0.5 text-xs text-destructive">
+                                    // The tint is see-through: on the light fill of the selected entry it needs a dark pill under it.
+                                    <span
+                                        className={`rounded-sm px-2 py-0.5 text-xs text-destructive ${
+                                            isActive
+                                                ? 'bg-sidebar-primary-foreground'
+                                                : 'bg-destructive-tint'
+                                        }`}
+                                    >
                                         {openAlertCount}
                                     </span>
                                 )}
