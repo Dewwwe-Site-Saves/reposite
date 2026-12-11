@@ -79,11 +79,11 @@ export function checkEnvironment(): void {
     console.warn(`[boot] ${message}`);
 }
 
-/** Rows still `pending` or `running` at start-up belonged to the previous process: nothing will ever finish them. Returns the domain of each backup swept, for the notification: an interrupted inventory is failed like the others but is not worth a mail, the next one replaces it. */
-export async function sweepInterruptedJobs(): Promise<string[]> {
+/** Rows still `pending` or `running` at start-up belonged to the previous process: nothing will ever finish them. Returns each backup swept, for the alert and its mail: an interrupted inventory is failed like the others but is not worth telling, the next one replaces it. */
+export async function sweepInterruptedJobs(): Promise<notifier.InterruptedBackup[]> {
     const rows = await prisma.job.findMany({
         where: { status: { in: [...ACTIVE_STATUSES] } },
-        select: { id: true, kind: true, site: { select: { domain: true } } },
+        select: { id: true, kind: true, siteId: true, site: { select: { domain: true } } },
         orderBy: { id: 'asc' },
     });
     if (rows.length === 0) return [];
@@ -95,7 +95,9 @@ export async function sweepInterruptedJobs(): Promise<string[]> {
             errorMessage: 'Interrupted by server restart',
         },
     });
-    return rows.filter((row) => row.kind === 'backup').map((row) => row.site.domain);
+    return rows
+        .filter((row) => row.kind === 'backup')
+        .map((row) => ({ jobId: row.id, siteId: row.siteId, domain: row.site.domain }));
 }
 
 /** Deletes the jobs older than their kind allows (`Settings.retentionDays` for backups, `Settings.inventoryRetentionDays` for inventories), always keeping the last `RETENTION_KEEP_LAST` of each kind per site and never an active one. Returns the number of rows deleted. */

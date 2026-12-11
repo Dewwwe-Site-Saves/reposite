@@ -1,5 +1,5 @@
 import type { JobKind } from '../constants';
-import { getMailConfig, getSettings } from '../db';
+import { createAlert, getMailConfig, getSettings, recordAlertMail } from '../db';
 import { errorMessage } from '../engine/cancel';
 import { appUrl } from '../env';
 import { events, type DoneEvent } from '../jobs/queue';
@@ -8,7 +8,7 @@ import { sendMail, type MailSender, type SendResult } from './mailer';
 import { failureMail, interruptedMail } from './templates';
 
 /**
- * Turns queue outcomes into mails. `start` subscribes once to the queue's `done` event (process-wide flag, like the queue itself); the boot hook calls it. A mail that cannot be sent is logged and dropped: a notification must never affect a run, and there is nobody to tell about a broken mail server except the console.
+ * Turns queue outcomes into alerts, and alerts into mails. `start` subscribes once to the queue's `done` event (process-wide flag, like the queue itself); the boot hook calls it. The alert is written first, whatever the switches say: they decide about the mail alone. A mail that cannot be sent never affects a run and is not tried again; the reason goes to the console and onto the alert, where the Alerts page shows it.
  */
 
 const globalForNotifier = globalThis as unknown as { backupNotifier?: { started: boolean } };
@@ -26,7 +26,7 @@ export function start(): void {
 }
 
 /**
- * Mails the failure of one job. A backup is mailed every time (`Settings.notifyOnError`). An inventory runs every day, so only the first failure of a series is (`Settings.notifyOnInventoryError`): nothing is sent while the site's previous inventory run had failed too. Returns false when nothing was sent: switch off, SMTP incomplete, repeated inventory failure, or the row gone (the site was deleted during the run).
+ * Raises the alert of one failed job and mails it. Every failed backup is an alert, mailed under `Settings.notifyOnError`. An inventory runs every day, so only the first failure of a series is one, mailed under `Settings.notifyOnInventoryError`: nothing is raised while the site's previous inventory run had failed too. Returns whether a mail left: false with the switch off, the SMTP block incomplete or a send that failed (the alert is there in all three cases), and false with no alert at all for a repeated inventory failure or a row that is gone (the site was deleted during the run).
  */
 export async function notifyJobFailed(
     jobId: number,
@@ -38,34 +38,56 @@ export async function notifyJobFailed(
     });
     if (!job || job.status !== 'error') return false;
     const kind = job.kind as JobKind;
+    if (kind === 'inventory' && (await previousInventoryFailed(job.siteId, job.id))) return false;
 
     const settings = await getSettings();
-    if (!(kind === 'inventory' ? settings.notifyOnInventoryError : settings.notifyOnError)) {
-        return false;
-    }
-    if (kind === 'inventory' && (await previousInventoryFailed(job.siteId, job.id))) return false;
-    const config = await getMailConfig(settings);
+    const wanted = kind === 'inventory' ? settings.notifyOnInventoryError : settings.notifyOnError;
+    const config = wanted ? await getMailConfig(settings) : null;
+    const alertId = await createAlert({
+        siteId: job.siteId,
+        jobId: job.id,
+        type: kind === 'inventory' ? 'inventory-failed' : 'backup-failed',
+        message: job.errorMessage,
+        mailStatus: config ? 'pending' : 'none',
+    });
     if (!config) return false;
 
-    const result = await send(
-        config,
-        failureMail({
-            kind,
-            domain: job.site.domain,
-            siteId: job.site.id,
-            jobId: job.id,
-            triggerType: job.triggerType,
-            startedAt: job.startedAt,
-            finishedAt: job.finishedAt,
-            durationMs: job.durationMs,
-            errorMessage: job.errorMessage,
-            log: job.log,
-            appUrl: appUrl(),
-            timeZone: process.env.TZ || undefined,
-        }),
+    return deliver([alertId], `${kind} ${jobId}`, () =>
+        send(
+            config,
+            failureMail({
+                kind,
+                domain: job.site.domain,
+                siteId: job.site.id,
+                jobId: job.id,
+                triggerType: job.triggerType,
+                startedAt: job.startedAt,
+                finishedAt: job.finishedAt,
+                durationMs: job.durationMs,
+                errorMessage: job.errorMessage,
+                log: job.log,
+                appUrl: appUrl(),
+                timeZone: process.env.TZ || undefined,
+            }),
+        ),
     );
-    logResult(`${kind} ${jobId}`, result);
-    return true;
+}
+
+/** Sends the mail that carries these alerts and writes on them what became of it. Never rejects for a mail that could not be sent. */
+async function deliver(
+    alertIds: number[],
+    what: string,
+    send: () => Promise<SendResult>,
+): Promise<boolean> {
+    let error: string | null = null;
+    try {
+        logResult(what, await send());
+    } catch (cause) {
+        error = errorMessage(cause);
+        console.error(`[notify] ${what}: mail not sent: ${error}`);
+    }
+    await recordAlertMail(alertIds, error);
+    return error === null;
 }
 
 /** The inventory run of the site that finished just before this one, cancelled runs aside: they say nothing about the site. */
@@ -92,21 +114,43 @@ function logResult(what: string, result: SendResult): void {
     }
 }
 
-/** One mail for the backups the boot sweep marked as interrupted. Same gating as a failure. */
+/** A backup the boot sweep marked as failed. */
+export interface InterruptedBackup {
+    jobId: number;
+    siteId: number;
+    domain: string;
+}
+
+/** One alert per backup the boot sweep marked as interrupted, and one mail for them all. Same gating as a failure. */
 export async function notifyInterrupted(
-    domains: string[],
+    backups: InterruptedBackup[],
     send: MailSender = sendMail,
 ): Promise<boolean> {
-    if (domains.length === 0) return false;
+    if (backups.length === 0) return false;
     const settings = await getSettings();
-    if (!settings.notifyOnError) return false;
-    const config = await getMailConfig(settings);
+    const config = settings.notifyOnError ? await getMailConfig(settings) : null;
+    const alertIds: number[] = [];
+    for (const backup of backups) {
+        alertIds.push(
+            await createAlert({
+                siteId: backup.siteId,
+                jobId: backup.jobId,
+                type: 'backup-interrupted',
+                message: null,
+                mailStatus: config ? 'pending' : 'none',
+            }),
+        );
+    }
     if (!config) return false;
 
-    const result = await send(
-        config,
-        interruptedMail({ domains, appUrl: appUrl(), timeZone: process.env.TZ || undefined }),
+    return deliver(alertIds, 'interrupted', () =>
+        send(
+            config,
+            interruptedMail({
+                domains: backups.map((backup) => backup.domain),
+                appUrl: appUrl(),
+                timeZone: process.env.TZ || undefined,
+            }),
+        ),
     );
-    logResult('interrupted', result);
-    return true;
 }

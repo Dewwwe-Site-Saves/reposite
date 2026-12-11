@@ -29,6 +29,7 @@ import type { MailConfig } from './notifications/mailer';
 import { spCertDir } from './paths';
 import { prisma } from './prisma';
 import { JOB_VIEWS } from './constants';
+import type { AlertType } from './constants';
 import { ACTIVE_STATUSES, SECRET_MASK } from './validation';
 import type {
     ActiveStatus,
@@ -118,7 +119,8 @@ export const siteSelect = {
     gristSyncError: true,
 } satisfies Prisma.SiteSelect;
 
-export type SiteSummary = Omit<Site, 'passwordEnc'>;
+/** Without `watchRevision` either: bookkeeping of `saveInventory`, of no use to a page. */
+export type SiteSummary = Omit<Site, 'passwordEnc' | 'watchRevision'>;
 
 export function listSites(): Promise<SiteSummary[]> {
     return prisma.site.findMany({ select: siteSelect, orderBy: { domain: 'asc' } });
@@ -273,6 +275,33 @@ export async function listActiveJobs(): Promise<ActiveJob[]> {
         kind: row.kind as JobKind,
         status: row.status as ActiveStatus,
     }));
+}
+
+// ============ Alerts ============
+
+export interface AlertInput {
+    siteId: number;
+    /** The run that raised it. */
+    jobId: number;
+    type: AlertType;
+    /** The error of a failed run. Null when the type says it all. */
+    message: string | null;
+    /** `pending` when a mail is about to be sent for it, `none` when none is due. */
+    mailStatus: 'pending' | 'none';
+}
+
+/** Writes an alert and returns its id. The alert comes before its mail, so the page shows it whatever becomes of the mail. */
+export async function createAlert(input: AlertInput): Promise<number> {
+    const created = await prisma.alert.create({ data: input, select: { id: true } });
+    return created.id;
+}
+
+/** Outcome of the mail that carried these alerts: sent when `error` is null, failed with the reason otherwise. */
+export async function recordAlertMail(ids: number[], error: string | null): Promise<void> {
+    await prisma.alert.updateMany({
+        where: { id: { in: ids } },
+        data: { mailStatus: error === null ? 'sent' : 'failed', mailError: error },
+    });
 }
 
 // ============ Inventory ============

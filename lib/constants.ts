@@ -12,7 +12,23 @@ export const SMTP_SECURITIES = ['tls', 'starttls', 'none'] as const;
 /** What a storage rule does with the paths it matches: never download them, or keep them out of GitHub. Mirrors `StorageAction` of the engine. */
 export const STORAGE_ACTIONS = ['exclude', 'localOnly'] as const;
 
+/** What an alert tells: a run that failed, a backup the last restart cut short, an inventory that differs from the one before. */
+export const ALERT_TYPES = [
+    'backup-failed',
+    'inventory-failed',
+    'backup-interrupted',
+    'inventory-changed',
+] as const;
+/** Where the mail of an alert stands. `none`: no mail was due when it was raised, its switch being off or the SMTP block incomplete. */
+export const MAIL_STATUSES = ['none', 'pending', 'sent', 'failed'] as const;
+
+/** What an inventory change says of a component or a watched path. A version that moved is neither. */
+export const CHANGE_ACTIONS = ['added', 'removed'] as const;
+
 export type Protocol = (typeof PROTOCOLS)[number];
+export type ChangeAction = (typeof CHANGE_ACTIONS)[number];
+export type AlertType = (typeof ALERT_TYPES)[number];
+export type MailStatus = (typeof MAIL_STATUSES)[number];
 export type JobKind = (typeof JOB_KINDS)[number];
 export type JobStatus = (typeof JOB_STATUSES)[number];
 export type TriggerType = (typeof TRIGGER_TYPES)[number];

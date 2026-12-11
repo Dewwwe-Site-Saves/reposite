@@ -59,8 +59,17 @@ async function createJob(status: string, kind = 'backup'): Promise<number> {
     return backup.id;
 }
 
+/** The alerts raised so far, oldest first, without their ids and dates. */
+async function alerts() {
+    return prisma.alert.findMany({
+        orderBy: { id: 'asc' },
+        select: { jobId: true, type: true, message: true, mailStatus: true, mailError: true },
+    });
+}
+
 beforeEach(async () => {
     sent.length = 0;
+    await prisma.alert.deleteMany();
     await prisma.job.deleteMany();
     await prisma.settings.upsert({ where: { id: 1 }, update: SMTP, create: { id: 1, ...SMTP } });
     process.env.APP_URL = 'https://backups.example.com/';
@@ -87,20 +96,47 @@ describe('notifyJobFailed, backup', () => {
         expect(mail.subject).toBe('[Reposite] Backup failed: site.test');
         expect(mail.text).toContain('Error: boom');
         expect(mail.text).toContain('History: https://backups.example.com/history?siteId=');
+        expect(await alerts()).toEqual([
+            {
+                jobId: id,
+                type: 'backup-failed',
+                message: 'boom',
+                mailStatus: 'sent',
+                mailError: null,
+            },
+        ]);
     });
 
-    it('sends nothing while the switch is off', async () => {
+    it('raises the alert and sends nothing while the switch is off', async () => {
         await prisma.settings.update({ where: { id: 1 }, data: { notifyOnError: false } });
         const id = await createJob('error');
         expect(await notifier.notifyJobFailed(id)).toBe(false);
         expect(sent).toHaveLength(0);
+        expect(await alerts()).toMatchObject([{ type: 'backup-failed', mailStatus: 'none' }]);
     });
 
-    it('sends nothing while the SMTP block is incomplete', async () => {
+    it('raises the alert and sends nothing while the SMTP block is incomplete', async () => {
         await prisma.settings.update({ where: { id: 1 }, data: { notifyTo: null } });
         const id = await createJob('error');
         expect(await notifier.notifyJobFailed(id)).toBe(false);
         expect(sent).toHaveLength(0);
+        expect(await alerts()).toMatchObject([{ type: 'backup-failed', mailStatus: 'none' }]);
+    });
+
+    it('keeps the alert, with the reason, when the mail cannot be sent', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const id = await createJob('error');
+        const refused = async () => {
+            throw new Error('Connection refused');
+        };
+
+        expect(await notifier.notifyJobFailed(id, refused)).toBe(false);
+
+        expect(await alerts()).toMatchObject([
+            { type: 'backup-failed', mailStatus: 'failed', mailError: 'Connection refused' },
+        ]);
+        expect(error).toHaveBeenCalledOnce();
+        error.mockRestore();
     });
 
     it('ignores a backup that did not fail or no longer exists', async () => {
@@ -108,6 +144,7 @@ describe('notifyJobFailed, backup', () => {
         expect(await notifier.notifyJobFailed(id)).toBe(false);
         expect(await notifier.notifyJobFailed(id + 1000)).toBe(false);
         expect(sent).toHaveLength(0);
+        expect(await alerts()).toEqual([]);
     });
 });
 
@@ -140,9 +177,10 @@ describe('notifyJobFailed, inventory', () => {
         const id = await createJob('error', 'inventory');
         expect(await notifier.notifyJobFailed(id)).toBe(false);
         expect(sent).toHaveLength(0);
+        expect(await alerts()).toMatchObject([{ type: 'inventory-failed', mailStatus: 'none' }]);
     });
 
-    it('mails only the first failure of a series', async () => {
+    it('raises and mails only the first failure of a series', async () => {
         await createJob('success', 'inventory');
         const first = await createJob('error', 'inventory');
         const second = await createJob('error', 'inventory');
@@ -150,6 +188,7 @@ describe('notifyJobFailed, inventory', () => {
         expect(await notifier.notifyJobFailed(first)).toBe(true);
         expect(await notifier.notifyJobFailed(second)).toBe(false);
         expect(sent).toHaveLength(1);
+        expect(await alerts()).toMatchObject([{ jobId: first, type: 'inventory-failed' }]);
     });
 
     it('mails again once an inventory has succeeded in between', async () => {
@@ -171,12 +210,44 @@ describe('notifyJobFailed, inventory', () => {
 });
 
 describe('notifyInterrupted', () => {
-    it('sends one mail listing the domains, nothing for an empty sweep', async () => {
-        expect(await notifier.notifyInterrupted([])).toBe(false);
-        expect(await notifier.notifyInterrupted(['a.test', 'b.test'])).toBe(true);
+    async function interrupted(domain: string) {
+        const jobId = await createJob('error');
+        const { siteId } = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
+        return { jobId, siteId, domain };
+    }
+
+    it('raises one alert per backup and sends one mail listing the domains', async () => {
+        const backups = [await interrupted('a.test'), await interrupted('b.test')];
+
+        expect(await notifier.notifyInterrupted(backups)).toBe(true);
+
         expect(sent).toHaveLength(1);
         expect(sent[0]!.mail.subject).toBe('[Reposite] 2 backups interrupted by a restart');
         expect(sent[0]!.mail.text).toContain('- b.test');
+        expect(await alerts()).toEqual(
+            backups.map(({ jobId }) => ({
+                jobId,
+                type: 'backup-interrupted',
+                message: null,
+                mailStatus: 'sent',
+                mailError: null,
+            })),
+        );
+    });
+
+    it('raises the alerts without a mail while the switch is off', async () => {
+        await prisma.settings.update({ where: { id: 1 }, data: { notifyOnError: false } });
+
+        expect(await notifier.notifyInterrupted([await interrupted('a.test')])).toBe(false);
+
+        expect(sent).toHaveLength(0);
+        expect(await alerts()).toMatchObject([{ type: 'backup-interrupted', mailStatus: 'none' }]);
+    });
+
+    it('does nothing for an empty sweep', async () => {
+        expect(await notifier.notifyInterrupted([])).toBe(false);
+        expect(sent).toHaveLength(0);
+        expect(await alerts()).toEqual([]);
     });
 });
 

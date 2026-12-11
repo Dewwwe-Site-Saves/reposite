@@ -87,7 +87,10 @@ describe('sweepInterruptedJobs', () => {
         const running = await createJob(site, 'running', 0);
         const success = await createJob(site, 'success', 0);
 
-        expect(await boot.sweepInterruptedJobs()).toEqual(['a.example.com', 'a.example.com']);
+        expect(await boot.sweepInterruptedJobs()).toEqual([
+            { jobId: pending, siteId: site, domain: 'a.example.com' },
+            { jobId: running, siteId: site, domain: 'a.example.com' },
+        ]);
         expect(await boot.sweepInterruptedJobs()).toEqual([]);
 
         for (const id of [pending, running]) {
@@ -102,7 +105,7 @@ describe('sweepInterruptedJobs', () => {
         expect(untouched).toMatchObject({ status: 'success', errorMessage: null });
     });
 
-    it('fails an interrupted inventory too, without reporting it for the mail', async () => {
+    it('fails an interrupted inventory too, without reporting it for an alert', async () => {
         const site = await createSite('a.example.com');
         const inventory = await createJob(site, 'running', 0, 'inventory');
 
@@ -129,6 +132,12 @@ describe('boot', () => {
         await boot.boot();
         expect((await prisma.job.findUniqueOrThrow({ where: { id: orphan } })).status).toBe(
             'error',
+        );
+        // Raised in the background, with or without a mail to send.
+        await vi.waitFor(async () =>
+            expect(await prisma.alert.findMany()).toMatchObject([
+                { jobId: orphan, siteId: site, type: 'backup-interrupted', mailStatus: 'none' },
+            ]),
         );
 
         const live = await createJob(site, 'running', 0);
