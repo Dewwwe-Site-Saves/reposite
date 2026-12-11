@@ -22,12 +22,31 @@ export interface Component {
     version: string | null;
 }
 
+/**
+ * A file or a folder that is not a component and still worth knowing about, because code can run from it: a script next to the core files or at the root of the uploads, a folder under `plugins/` that no plugin header names. Nothing says it is hostile; what matters is the day one appears.
+ */
+export interface WatchedPath {
+    /** Relative to the web root. */
+    path: string;
+    type: 'file' | 'dir';
+}
+
 export interface Inventory {
     cms: CmsId;
     /** Version of the CMS core. */
     version: string;
     /** Sorted by type, then slug. */
     components: Component[];
+    /** Sorted by path. Null when this reading did not look, which says nothing about the site: whatever was known before still stands. */
+    watched: WatchedPath[] | null;
+}
+
+/** What an adapter reads of a site. */
+export interface CmsReading {
+    version: string;
+    components: Component[];
+    /** Empty for a CMS whose adapter watches nothing. */
+    watched: WatchedPath[];
 }
 
 export interface InventoryEntry {
@@ -49,7 +68,14 @@ export interface CmsAdapter {
     id: CmsId;
     /** Decides from the entries of the web root alone. */
     detect(rootEntries: readonly InventoryEntry[]): boolean;
-    read(reader: InventoryReader): Promise<Omit<Inventory, 'cms'>>;
+    read(reader: InventoryReader): Promise<CmsReading>;
+}
+
+export interface ReadInventoryOptions {
+    /** Names the place being read, for the log and the error. */
+    where: string;
+    /** Whether the watched paths are part of the reading. Off for a copy that is not the whole site. */
+    watch: boolean;
 }
 
 export interface InventoryOptions {

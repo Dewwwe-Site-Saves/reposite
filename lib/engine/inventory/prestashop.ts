@@ -18,6 +18,8 @@ export const prestashop: CmsAdapter = {
         return {
             version,
             components: [...(await readModules(reader)), ...(await readThemes(reader))],
+            // Nothing is watched on a PrestaShop site yet.
+            watched: [],
         };
     },
 };

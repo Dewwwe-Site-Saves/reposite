@@ -29,7 +29,10 @@ describe('createLocalReader', () => {
     it('reads the same inventory from a local copy of the site', async () => {
         const log = createLogger('[site.test]');
 
-        const inventory = await readInventory(createLocalReader(root, { log }), log, 'the clone');
+        const inventory = await readInventory(createLocalReader(root, { log }), log, {
+            where: 'the clone',
+            watch: false,
+        });
 
         expect(inventory).toEqual({
             cms: 'wordpress',
@@ -38,6 +41,7 @@ describe('createLocalReader', () => {
                 { type: 'plugin', slug: 'forms', name: 'Forms', version: '2.1.0' },
                 { type: 'theme', slug: 'classic', name: 'Classic', version: '1.4' },
             ],
+            watched: null,
         });
         expect(log.text()).toContain('WordPress detected in the clone');
     });
@@ -46,7 +50,10 @@ describe('createLocalReader', () => {
         write('wp-content/themes/classic/style.css', Buffer.alloc(1024 * 1024 + 1, 'a'));
         const log = createLogger('[site.test]');
 
-        const inventory = await readInventory(createLocalReader(root, { log }), log, 'the clone');
+        const inventory = await readInventory(createLocalReader(root, { log }), log, {
+            where: 'the clone',
+            watch: false,
+        });
 
         expect(inventory.components).toContainEqual({
             type: 'theme',
@@ -62,7 +69,10 @@ describe('createLocalReader', () => {
         const log = createLogger('[site.test]');
 
         await expect(
-            readInventory(createLocalReader(root, { log }), log, 'the clone'),
+            readInventory(createLocalReader(root, { log }), log, {
+                where: 'the clone',
+                watch: false,
+            }),
         ).rejects.toThrow(/ENOENT/);
     });
 
@@ -72,8 +82,8 @@ describe('createLocalReader', () => {
         const log = createLogger('[site.test]');
         const reader = createLocalReader(root, { log, signal: controller.signal });
 
-        await expect(readInventory(reader, log, 'the clone')).rejects.toBeInstanceOf(
-            RunCancelledError,
-        );
+        await expect(
+            readInventory(reader, log, { where: 'the clone', watch: false }),
+        ).rejects.toBeInstanceOf(RunCancelledError);
     });
 });

@@ -294,6 +294,7 @@ describe('inventory', () => {
             { type: 'plugin', slug: 'forms', name: 'Forms', version: '2.1.0' },
             { type: 'theme', slug: 'classic', name: 'Classic', version: null },
         ],
+        watched: null,
     };
 
     async function stored(siteId: number) {

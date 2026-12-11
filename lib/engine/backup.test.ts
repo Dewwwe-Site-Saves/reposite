@@ -155,6 +155,7 @@ describe('runBackup', () => {
             cms: 'wordpress',
             version: '6.4.3',
             components: [{ type: 'plugin', slug: 'forms', name: 'Forms', version: '2.1.0' }],
+            watched: null,
         });
         expect(remote.reads).toEqual([]);
     });

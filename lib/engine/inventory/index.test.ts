@@ -68,8 +68,65 @@ describe('runInventory', () => {
                 { type: 'plugin', slug: 'forms', name: 'Forms', version: '2.1.0' },
                 { type: 'theme', slug: 'classic', name: 'Classic', version: '1.4' },
             ],
+            watched: [
+                { path: 'index.php', type: 'file' },
+                { path: 'wp-content/plugins/index.php', type: 'file' },
+                { path: 'wp-content/themes/index.php', type: 'file' },
+            ],
         });
-        expect(result.log).toContain('WordPress 6.4.3, 1 plugin, 1 theme');
+        expect(result.log).toContain('WordPress 6.4.3, 1 plugin, 1 theme, 3 watched paths');
+    });
+
+    it('watches the scripts and the server configuration of six folders, and no deeper', async () => {
+        seedWordPress();
+        remote.put('/www/.htaccess', 'RewriteEngine On');
+        remote.put('/www/readme.html', '<html>');
+        remote.put('/www/wp-content/object-cache.php', '<?php');
+        remote.put('/www/wp-content/debug.log', 'notice');
+        remote.put('/www/wp-content/uploads/.htaccess', 'AddHandler application/x-httpd-php .jpg');
+        remote.put('/www/wp-content/uploads/shell.PHP5', '<?php');
+        remote.put('/www/wp-content/uploads/photo.jpg', 'jpg');
+        remote.put('/www/wp-content/uploads/2026/12/deep.php', '<?php');
+        remote.put('/www/wp-includes/load.php', '<?php');
+
+        const { inventory } = await runInventory(site);
+
+        expect(inventory?.watched).toEqual([
+            { path: '.htaccess', type: 'file' },
+            { path: 'index.php', type: 'file' },
+            { path: 'wp-content/object-cache.php', type: 'file' },
+            { path: 'wp-content/plugins/index.php', type: 'file' },
+            { path: 'wp-content/themes/index.php', type: 'file' },
+            { path: 'wp-content/uploads/.htaccess', type: 'file' },
+            { path: 'wp-content/uploads/shell.PHP5', type: 'file' },
+        ]);
+    });
+
+    it('watches what sits in a component folder without being a component', async () => {
+        seedWordPress();
+        remote.put(`${PLUGINS}/hello.php`, pluginHeader('Hello', '1.7.2'));
+        remote.put(`${PLUGINS}/dropped.php`, '<?php // no header');
+        remote.put(`${PLUGINS}/assets-only/logo.png`, 'png');
+        remote.put(`${THEMES}/backup-2024/readme.txt`, 'not a theme');
+        remote.put(`${THEMES}/loader.phtml`, '<?php');
+        remote.put('/www/wp-content/mu-plugins/cache.php', pluginHeader('Cache Drop-in', '3.0'));
+        remote.put('/www/wp-content/mu-plugins/index.php', '<?php // Silence is golden.');
+        remote.put('/www/wp-content/mu-plugins/vendor/autoload.php', '<?php');
+
+        const { inventory } = await runInventory(site);
+
+        // Neither hello.php and cache.php, which are components, nor forms/ and classic/.
+        expect(inventory?.watched).toEqual([
+            { path: 'index.php', type: 'file' },
+            { path: 'wp-content/mu-plugins/index.php', type: 'file' },
+            { path: 'wp-content/mu-plugins/vendor', type: 'dir' },
+            { path: 'wp-content/plugins/assets-only', type: 'dir' },
+            { path: 'wp-content/plugins/dropped.php', type: 'file' },
+            { path: 'wp-content/plugins/index.php', type: 'file' },
+            { path: 'wp-content/themes/backup-2024', type: 'dir' },
+            { path: 'wp-content/themes/index.php', type: 'file' },
+            { path: 'wp-content/themes/loader.phtml', type: 'file' },
+        ]);
     });
 
     it('reads one file per conventional plugin and never the stock index.php', async () => {
@@ -178,6 +235,7 @@ describe('runInventory', () => {
                 { type: 'module', slug: 'ps_banner', name: 'Banner', version: '2.1.2' },
                 { type: 'theme', slug: 'classic', name: 'Classic', version: '2.2.0' },
             ],
+            watched: [],
         });
         expect(result.log).toContain('PrestaShop 8.2.3, 1 module, 1 theme');
         // One read per module and per theme, plus the kernel.

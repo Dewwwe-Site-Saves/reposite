@@ -228,7 +228,8 @@ async function readSyncedInventory(
     }
     try {
         const reader = createLocalReader(webRoot, { log, signal });
-        return await readInventory(reader, log, 'the synced files');
+        // Without the watched paths: the synced copy lacks what the `exclude` rules leave out, so a path would look removed here and added again by the next reading of the live site.
+        return await readInventory(reader, log, { where: 'the synced files', watch: false });
     } catch (error) {
         if (isCancellation(error)) throw error;
         log.warn(`Inventory failed: ${errorMessage(error)}`);

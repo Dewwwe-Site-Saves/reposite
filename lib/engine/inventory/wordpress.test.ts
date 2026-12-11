@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { headerField, parseCoreVersion } from './wordpress';
+import { headerField, isWatchedFile, parseCoreVersion } from './wordpress';
+
+describe('isWatchedFile', () => {
+    it('takes every extension a server may hand to PHP, whatever the case', () => {
+        for (const name of ['a.php', 'a.PHP', 'a.php5', 'a.php7', 'a.phtml', 'a.pht', 'a.phar']) {
+            expect(isWatchedFile(name), name).toBe(true);
+        }
+    });
+
+    it('takes the per-directory configuration files', () => {
+        expect(isWatchedFile('.htaccess')).toBe(true);
+        expect(isWatchedFile('.user.ini')).toBe(true);
+    });
+
+    it('leaves out what a server does not run', () => {
+        for (const name of ['photo.jpg', 'a.php.bak', 'a.php.jpg', 'php', 'style.css', 'php.ini']) {
+            expect(isWatchedFile(name), name).toBe(false);
+        }
+    });
+});
 
 describe('parseCoreVersion', () => {
     it('reads $wp_version with either quote style', () => {
