@@ -1,6 +1,6 @@
 # Reposite
 
-Self-hosted backup manager for WordPress websites. Downloads files via FTP/SFTP, dumps the database, and pushes everything to a GitHub repository. Web UI to manage sites, run backups, follow logs and schedule everything. It also keeps an inventory of what runs on each site: the CMS, its plugins and themes, and their versions.
+Self-hosted backup manager for WordPress websites. Downloads files via FTP/SFTP, dumps the database, and pushes everything to a GitHub repository. Web UI to manage sites, run backups, follow logs and schedule everything. It also keeps an inventory of what runs on each site: the CMS, its plugins and themes, and their versions, and raises an alert when something appears there or goes.
 
 ## Usage
 
@@ -50,7 +50,7 @@ The Schedule & queue section has three cards. "Backup schedule" carries the defa
 
 ### Notifications
 
-The Notifications section of Settings has an SMTP block (host, port, TLS / STARTTLS / none, credentials, sender, recipients) and two switches. With "Failure Alerts" on, every failed backup sends a mail with the error, the dates and the last lines of the log, and a restart that interrupts backups sends one mail listing them. With "Inventory Alerts" on, a site whose inventory starts failing sends one mail, and no other until an inventory of that site succeeds again: inventories run every day. "Send test mail" checks the block before saving. The password is stored encrypted, neither switch can be turned on while the block is incomplete, and a mail that cannot be sent is only logged in the container output: notifications never affect a backup.
+The Notifications section of Settings has an SMTP block (host, port, TLS / STARTTLS / none, credentials, sender, recipients) and three switches. With "Failure Alerts" on, every failed backup sends a mail with the error, the dates and the last lines of the log, and a restart that interrupts backups sends one mail listing them. With "Inventory Alerts" on, a site whose inventory starts failing sends one mail, and no other until an inventory of that site succeeds again: inventories run every day. With "Inventory Changes" on, what the inventories find changed (see [Inventory changes](#inventory-changes)) is sent as one mail for all the sites, once the queue is empty. "Send test mail" checks the block before saving. The password is stored encrypted, no switch can be turned on while the block is incomplete, and notifications never affect a backup: a mail that cannot be sent is logged in the container output and shown on its alert (see [Alerts](#alerts)). The switches decide about the mails only, the alerts are raised either way.
 
 ### Storage
 
@@ -153,6 +153,24 @@ It is read in two ways. Every backup reads it from the files it has just downloa
 
 An inventory is complete or it is not stored: one file that cannot be read fails the run, and the previous inventory stays. The Inventory tab of a site shows the last reading. The Inventory page compares the sites, by site or by component (which versions of a plugin are installed, and on which sites), and shows in the warning colour a version older than the newest one seen across the sites.
 
+### Inventory changes
+
+Each inventory is compared with the previous one of the site. A plugin, a module or a theme that appeared or went is a change; a new version is not, updates being the ordinary life of a site.
+
+On a WordPress site, an inventory run also watches what is not a component and can still run code. In six folders and no deeper (the web root, `wp-content`, and the root of `plugins`, `mu-plugins`, `themes` and `uploads`), it lists every file a web server may run or obey: `.php` and its variants (`.php5`, `.phtml`, `.pht`, `.phar`), `.htaccess` and `.user.ini`. Under `plugins`, `mu-plugins` and `themes` it also lists every folder that is not a plugin or a theme. The stock files of WordPress are part of the list: no file is called suspicious, what counts is the day a path appears or goes.
+
+The first inventory of a site is stored without being compared with anything, and so is its first list of watched paths. A path that was already there that day never raises anything: the Changes tab of the site is where to read the whole list.
+
+The watched paths describe the live site, not the backups. Only the inventory runs read them, on the site itself. A backup still compares the plugins and themes it reads from its files, but leaves the watched paths alone: its copy lacks what the storage rules exclude, so a path would look removed, then added again by the next inventory.
+
+An inventory that finds changes raises one alert. The Changes tab of a site lists its changes and its watched paths, the Changes tab of the Inventory page lists the changes of every site.
+
+## Alerts
+
+The Alerts page keeps what the app has to tell: a failed backup, an inventory that starts failing, a backup interrupted by a restart, an inventory that changed. An alert is written first and mailed second, so it is there whatever the notification switches say and whatever became of its mail. Each one shows where its mail stands: sent, not sent with the reason, waiting for the next recap, or not due because its notification was off. The sidebar counts the open alerts and the bell of the header leads to them.
+
+An alert stays open until an administrator acknowledges it, one at a time or all at once. The acknowledgement is one state for everybody, not one per user, and keeps who did it. Acknowledged alerts are deleted once past the retention of the backups, with their inventory changes; an open alert is never deleted.
+
 ## Multi-site support
 
 Backups and inventories run through one queue with limited concurrency (configurable in Settings). Each run has its own log, stored with it and streamed live in the UI. A site can't have two jobs running at the same time, whatever they are. The History page lists the backups, or the inventories through its type filter, and filters by site and status; the site form has a "Test connection" button that lists the web root before saving.
@@ -164,6 +182,7 @@ Every site with scheduled backups is scheduled with node-cron, on its own cron e
 - A backup never crashes the app — every run ends with a status (`success`, `error`, `cancelled`) and its log
 - SharePoint, Grist, release and inventory errors are non-blocking (backup is still considered successful)
 - A failed inventory run leaves the previous inventory of the site in place
+- A mail that cannot be sent is recorded on its alert; the recap of the inventory changes goes again with the next one, a failure mail is sent once
 - Git errors are reported, the backup is marked as error
 - On dump failure, remote files (PHP, token) are cleaned up, and so is a dump the script wrote without getting to name it (request timed out, response lost). A dump that could not be removed is a warning in the log: the next run clears it
 - Runs interrupted by a restart are marked as error at next boot
