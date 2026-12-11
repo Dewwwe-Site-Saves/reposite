@@ -27,9 +27,18 @@ jobs:
                   echo "prev_tag=${PREV_TAG}" >> $GITHUB_OUTPUT
                   echo "Previous tag: ${PREV_TAG:-'(none - first release)'}"
 
-                  TAG_MESSAGE=$(git cat-file tag "${{ github.ref_name }}" 2>/dev/null | sed -n '/^$/,$p' | sed '1d' | head -1)
-                  echo "message=${TAG_MESSAGE}" >> $GITHUB_OUTPUT
+                  TAG="${{ github.ref_name }}"
+                  TAG_MESSAGE=$(git cat-file tag "$TAG" 2>/dev/null | sed -n '/^$/,$p' | sed '1d' | head -1)
                   echo "Tag message: ${TAG_MESSAGE:-'(none)'}"
+
+                  # The tag messages already open with the version ("v5.1.0 - summary"): the title is then the message as it is, and the version is only put in front of one that lacks it.
+                  case "$TAG_MESSAGE" in
+                    "") TITLE="$TAG" ;;
+                    "$TAG"*) TITLE="$TAG_MESSAGE" ;;
+                    *) TITLE="$TAG - $TAG_MESSAGE" ;;
+                  esac
+                  echo "title=${TITLE}" >> $GITHUB_OUTPUT
+                  echo "Release title: ${TITLE}"
 
             - name: Generate release notes
               run: |
@@ -52,7 +61,7 @@ jobs:
               uses: softprops/action-gh-release@v2
               with:
                   tag_name: ${{ github.ref_name }}
-                  name: ${{ steps.tag_info.outputs.message && format('{0} - {1}', github.ref_name, steps.tag_info.outputs.message) || github.ref_name }}
+                  name: ${{ steps.tag_info.outputs.title }}
                   body_path: /tmp/release_notes.md
                   draft: false
                   prerelease: ${{ contains(github.ref_name, '-') }}
