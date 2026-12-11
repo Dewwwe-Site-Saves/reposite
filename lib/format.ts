@@ -1,6 +1,7 @@
 /** Display helpers shared by server and client components. */
 
 import { CMS_LABELS, type ComponentType } from './engine/inventory/types';
+import type { AlertType } from './constants';
 import type { ChangeSubjectType, InventoryChangeEntry } from './inventory';
 
 export function formatDuration(ms: number): string {
@@ -54,6 +55,18 @@ export const COMPONENT_TYPE_LABELS: Record<ComponentType, string> = {
     theme: 'Themes',
 };
 
+const ALERT_TYPE_LABELS: Record<AlertType, string> = {
+    'backup-failed': 'Backup failed',
+    'inventory-failed': 'Inventory failed',
+    'backup-interrupted': 'Backup interrupted',
+    'inventory-changed': 'Inventory changed',
+};
+
+/** What an alert says in two words. The raw type for one this build does not know. */
+export function alertTypeLabel(type: string): string {
+    return (ALERT_TYPE_LABELS as Record<string, string>)[type] ?? type;
+}
+
 /** What an inventory change is about, in the singular: one line names one thing. */
 export const CHANGE_TYPE_LABELS: Record<ChangeSubjectType, string> = {
     plugin: 'Plugin',
@@ -63,6 +76,11 @@ export const CHANGE_TYPE_LABELS: Record<ChangeSubjectType, string> = {
     file: 'File',
     dir: 'Folder',
 };
+
+/** The singular name of what a stored change is about. The raw type for one this build does not know. */
+export function changeTypeLabel(type: string): string {
+    return (CHANGE_TYPE_LABELS as Record<string, string>)[type] ?? type;
+}
 
 /** `Forms 2.1.0 (forms)` for a component, the path for a file or a folder. */
 export function changeSubject(

@@ -1,6 +1,6 @@
 import { schedule, type ScheduledTask } from 'node-cron';
 import { assertEncryptionKey } from '../crypto';
-import { getSettings, seedStorageRules } from '../db';
+import { deleteAlertsAcknowledgedBefore, getSettings, seedStorageRules } from '../db';
 import { errorMessage } from '../engine/cancel';
 import * as gristPush from '../grist/push';
 import * as notifier from '../notifications/notifier';
@@ -133,10 +133,18 @@ export async function pruneJobs(now = new Date()): Promise<number> {
     return deleted;
 }
 
+/** Deletes the alerts acknowledged longer ago than backups are kept (`Settings.retentionDays`), with their inventory changes. An alert nobody acknowledged stays, whatever its age. */
+export async function pruneAlerts(now = new Date()): Promise<number> {
+    const { retentionDays } = await getSettings();
+    return deleteAlertsAcknowledgedBefore(new Date(now.getTime() - retentionDays * DAY_MS));
+}
+
 async function runRetention(): Promise<void> {
     try {
         const deleted = await pruneJobs();
         if (deleted > 0) console.log(`[retention] deleted ${deleted} old job(s)`);
+        const alerts = await pruneAlerts();
+        if (alerts > 0) console.log(`[retention] deleted ${alerts} old alert(s)`);
     } catch (error) {
         console.error(`[retention] ${errorMessage(error)}`);
     }

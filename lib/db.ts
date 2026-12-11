@@ -6,6 +6,7 @@ import type {
     Site,
     SiteComponent,
     SiteLargeFile,
+    SiteWatchedPath,
     User,
 } from './generated/prisma/client';
 import type { Role } from './auth';
@@ -31,10 +32,11 @@ import type { MailConfig } from './notifications/mailer';
 import { spCertDir } from './paths';
 import { prisma } from './prisma';
 import { JOB_VIEWS } from './constants';
-import type { AlertType, MailStatus } from './constants';
+import type { AlertType, AlertView, MailStatus } from './constants';
 import { ACTIVE_STATUSES, SECRET_MASK } from './validation';
 import type {
     ActiveStatus,
+    AlertsQuery,
     JobKind,
     JobView,
     JobsQuery,
@@ -307,6 +309,107 @@ export async function recordAlertMail(
     await prisma.alert.updateMany({ where: { id: { in: ids } }, data: { mailStatus, mailError } });
 }
 
+const alertSelect = {
+    id: true,
+    type: true,
+    message: true,
+    createdAt: true,
+    mailStatus: true,
+    mailError: true,
+    acknowledgedAt: true,
+    acknowledgedBy: { select: { email: true } },
+    jobId: true,
+    site: { select: { id: true, domain: true } },
+    changes: {
+        orderBy: { id: 'asc' },
+        select: { id: true, action: true, type: true, ref: true, name: true, version: true },
+    },
+} satisfies Prisma.AlertSelect;
+
+/** An alert as the Alerts page shows it, with its site and, for an inventory change, what changed. */
+export type AlertRow = Prisma.AlertGetPayload<{ select: typeof alertSelect }>;
+
+export interface AlertPage {
+    items: AlertRow[];
+    total: number;
+    page: number;
+    pageSize: number;
+}
+
+/** Newest first. `open` keeps the alerts nobody has acknowledged. */
+export async function listAlerts(query: AlertsQuery): Promise<AlertPage> {
+    const where = query.view === 'open' ? { acknowledgedAt: null } : {};
+    const [items, total] = await Promise.all([
+        prisma.alert.findMany({
+            where,
+            orderBy: { id: 'desc' },
+            skip: (query.page - 1) * query.pageSize,
+            take: query.pageSize,
+            select: alertSelect,
+        }),
+        prisma.alert.count({ where }),
+    ]);
+    return { items, total, page: query.page, pageSize: query.pageSize };
+}
+
+/** For the badge of the sidebar and the dot of the header bell. */
+export function countOpenAlerts(): Promise<number> {
+    return prisma.alert.count({ where: { acknowledgedAt: null } });
+}
+
+/** For the tabs of the Alerts page. */
+export async function countAlerts(): Promise<Record<AlertView, number>> {
+    const [open, all] = await Promise.all([countOpenAlerts(), prisma.alert.count()]);
+    return { open, all };
+}
+
+/**
+ * Acknowledges the open alerts among `ids`, every open one when `ids` is left out, and returns how many. One state for everybody: an alert is dealt with once, and who did it is kept. An alert already acknowledged keeps its first author.
+ */
+export async function acknowledgeAlerts(userId: number, ids?: number[]): Promise<number> {
+    const { count } = await prisma.alert.updateMany({
+        where: { acknowledgedAt: null, ...(ids && { id: { in: ids } }) },
+        data: { acknowledgedAt: new Date(), acknowledgedById: userId },
+    });
+    return count;
+}
+
+/** Deletes the alerts acknowledged before `date`, with their inventory changes. An open alert is never deleted. */
+export async function deleteAlertsAcknowledgedBefore(date: Date): Promise<number> {
+    const { count } = await prisma.alert.deleteMany({ where: { acknowledgedAt: { lt: date } } });
+    return count;
+}
+
+const inventoryChangeSelect = {
+    id: true,
+    action: true,
+    type: true,
+    ref: true,
+    name: true,
+    version: true,
+    alert: {
+        select: { createdAt: true, site: { select: { id: true, domain: true } } },
+    },
+} satisfies Prisma.InventoryChangeSelect;
+
+/** One inventory change with the site it is about and the day it was found. */
+export type InventoryChangeRow = Prisma.InventoryChangeGetPayload<{
+    select: typeof inventoryChangeSelect;
+}>;
+
+/** The most recent inventory changes, of one site or of all, newest first. They live as long as their alert does. */
+export function listInventoryChanges(options: {
+    siteId?: number;
+    limit: number;
+}): Promise<InventoryChangeRow[]> {
+    return prisma.inventoryChange.findMany({
+        where: options.siteId === undefined ? {} : { alert: { siteId: options.siteId } },
+        orderBy: { id: 'desc' },
+        take: options.limit,
+        select: inventoryChangeSelect,
+    });
+}
+
 /** An inventory-changed alert that waits for the next recap mail. */
 export interface PendingInventoryChange {
     id: number;
@@ -408,6 +511,11 @@ async function compareWithStored(
             site.watchRevision === WATCH_REVISION ? (site.watchedPaths as WatchedPath[]) : null,
     };
     return diffInventory(stored, inventory);
+}
+
+/** The watched paths of a site as the last inventory run of the live site listed them, by path. */
+export function listWatchedPaths(siteId: number): Promise<SiteWatchedPath[]> {
+    return prisma.siteWatchedPath.findMany({ where: { siteId }, orderBy: { path: 'asc' } });
 }
 
 /** The components of the last complete inventory, by type then slug. */

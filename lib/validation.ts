@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { validate as validateCron } from 'node-cron';
 import {
+    ALERT_VIEWS,
     JOB_KINDS,
     JOB_STATUSES,
     JOB_VIEWS,
@@ -282,6 +283,21 @@ export const jobsQuerySchema = z
     });
 
 export type JobsQuery = z.infer<typeof jobsQuerySchema>;
+
+// ============ Alerts ============
+
+export const alertsQuerySchema = z.object({
+    view: z.enum(ALERT_VIEWS).default('open'),
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export type AlertsQuery = z.infer<typeof alertsQuerySchema>;
+
+/** The alerts to acknowledge; every open one when `ids` is left out. */
+export const acknowledgeAlertsSchema = z.object({
+    ids: z.array(z.number().int().positive()).min(1).max(1000).optional(),
+});
 
 // ============ Auth ============
 

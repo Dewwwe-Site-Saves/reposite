@@ -22,12 +22,16 @@ export const ALERT_TYPES = [
 /** Where the mail of an alert stands. `none`: no mail was due when it was raised, its switch being off or the SMTP block incomplete. */
 export const MAIL_STATUSES = ['none', 'pending', 'sent', 'failed'] as const;
 
+/** The tabs of the Alerts page: the alerts nobody has acknowledged yet, or all of them. */
+export const ALERT_VIEWS = ['open', 'all'] as const;
+
 /** What an inventory change says of a component or a watched path. A version that moved is neither. */
 export const CHANGE_ACTIONS = ['added', 'removed'] as const;
 
 export type Protocol = (typeof PROTOCOLS)[number];
 export type ChangeAction = (typeof CHANGE_ACTIONS)[number];
 export type AlertType = (typeof ALERT_TYPES)[number];
+export type AlertView = (typeof ALERT_VIEWS)[number];
 export type MailStatus = (typeof MAIL_STATUSES)[number];
 export type JobKind = (typeof JOB_KINDS)[number];
 export type JobStatus = (typeof JOB_STATUSES)[number];

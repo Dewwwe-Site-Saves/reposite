@@ -5,11 +5,14 @@ export function Pagination({
     page,
     pageSize,
     total,
+    noun = 'backup',
     href,
 }: {
     page: number;
     pageSize: number;
     total: number;
+    /** What the rows are, in the singular, for the counter. */
+    noun?: string;
     href: (page: number) => string;
 }) {
     const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -22,7 +25,8 @@ export function Pagination({
     return (
         <div className="flex items-center justify-between px-4 py-3 border-t border-border text-sm text-muted-foreground">
             <span>
-                Page {page} of {pages} · {total} backup{total !== 1 ? 's' : ''}
+                Page {page} of {pages} · {total} {noun}
+                {total !== 1 ? 's' : ''}
             </span>
             <div className="flex gap-2">
                 <Link

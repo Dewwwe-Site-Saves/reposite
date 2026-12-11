@@ -129,7 +129,7 @@ export function NotificationsSection({ settings }: { settings: SettingsView }) {
                 <ToggleRow
                     id="notifyOnInventoryChange"
                     title="Inventory Changes"
-                    description="Send one email for all sites when the daily inventory finds a plugin, a theme, a script or a folder that appeared or went. Read on the live sites, independently of the backups."
+                    description="Send one email for all sites when an inventory finds a plugin, a theme, a script or a folder that appeared or went. It describes the live sites, not what the backups hold."
                     checked={form.notifyOnInventoryChange}
                     onCheckedChange={(checked) => update('notifyOnInventoryChange', checked)}
                 />

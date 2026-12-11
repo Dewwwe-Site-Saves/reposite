@@ -15,8 +15,16 @@ import type { SidebarUser } from '@/components/Sidebar';
 
 const DOCS_URL = 'https://github.com/Dewwwe-Site-Saves/reposite#readme';
 
-/** Search and notifications are drawn but inert: neither has a backend yet. */
-export function AppHeader({ user, onMenuClick }: { user: SidebarUser; onMenuClick: () => void }) {
+/** Search is drawn but inert: it has no backend yet. The bell leads to the alerts and carries a dot while one is open. */
+export function AppHeader({
+    user,
+    openAlertCount,
+    onMenuClick,
+}: {
+    user: SidebarUser;
+    openAlertCount: number;
+    onMenuClick: () => void;
+}) {
     return (
         <header className="flex shrink-0 items-center justify-between gap-3 rounded-md bg-background px-3 py-2 backdrop-blur-[12px]">
             <button
@@ -64,15 +72,21 @@ export function AppHeader({ user, onMenuClick }: { user: SidebarUser; onMenuClic
                     Docs
                 </Link>
 
-                <button
-                    type="button"
-                    disabled
-                    aria-disabled
-                    title="Notifications are not wired up yet"
-                    className="relative cursor-default rounded-md bg-secondary px-2 py-1 text-primary"
+                <Link
+                    href="/alerts"
+                    aria-label="Alerts"
+                    title={
+                        openAlertCount > 0
+                            ? `${openAlertCount} open alert${openAlertCount === 1 ? '' : 's'}`
+                            : 'No open alert'
+                    }
+                    className="relative rounded-md bg-secondary px-2 py-1 text-primary no-underline"
                 >
                     <HugeiconsIcon icon={Notification01Icon} size={16} />
-                </button>
+                    {openAlertCount > 0 && (
+                        <span className="absolute -top-1 -right-1 size-2 rounded-full bg-destructive" />
+                    )}
+                </Link>
 
                 <Link href="/settings" title={user.email} className="shrink-0 no-underline">
                     <Avatar email={user.email} />

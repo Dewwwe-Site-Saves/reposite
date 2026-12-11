@@ -60,6 +60,7 @@ export default async function SiteLayout({
                         label: 'Inventory',
                         count: componentCount,
                     },
+                    { href: `/sites/${site.id}/changes`, label: 'Changes' },
                     {
                         href: `/sites/${site.id}/storage`,
                         label: 'Storage',

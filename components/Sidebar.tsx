@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
+    Alert02Icon,
     Clock01Icon,
     DashboardSquare01Icon,
     FileSearchIcon,
@@ -21,6 +22,7 @@ export interface SidebarUser {
 
 const LINKS = [
     { href: '/', label: 'Dashboard', icon: DashboardSquare01Icon },
+    { href: '/alerts', label: 'Alerts', icon: Alert02Icon },
     { href: '/sites', label: 'Sites', icon: GlobeIcon },
     { href: '/inventory', label: 'Inventory', icon: PackageIcon },
     { href: '/large-files', label: 'Large files', icon: FileSearchIcon },
@@ -31,12 +33,14 @@ const LINKS = [
 export function Sidebar({
     user,
     siteCount,
+    openAlertCount,
     version,
     open,
     onClose,
 }: {
     user: SidebarUser;
     siteCount: number;
+    openAlertCount: number;
     version: string;
     open: boolean;
     onClose: () => void;
@@ -84,6 +88,11 @@ export function Sidebar({
                                 {link.href === '/sites' && siteCount > 0 && (
                                     <span className="rounded-sm bg-sidebar-accent px-2 py-0.5 text-xs text-sidebar-accent-foreground">
                                         {siteCount}
+                                    </span>
+                                )}
+                                {link.href === '/alerts' && openAlertCount > 0 && (
+                                    <span className="rounded-sm bg-destructive-tint px-2 py-0.5 text-xs text-destructive">
+                                        {openAlertCount}
                                     </span>
                                 )}
                             </Link>

@@ -151,6 +151,35 @@ describe('boot', () => {
     });
 });
 
+describe('pruneAlerts', () => {
+    it('deletes the alerts acknowledged past the retention, with their changes, and no open one', async () => {
+        const site = await createSite('a.example.com');
+        const raise = (ageDays: number, acknowledgedDaysAgo: number | null) =>
+            prisma.alert.create({
+                data: {
+                    siteId: site,
+                    type: 'inventory-changed',
+                    mailStatus: 'none',
+                    createdAt: new Date(now.getTime() - ageDays * DAY),
+                    acknowledgedAt:
+                        acknowledgedDaysAgo === null
+                            ? null
+                            : new Date(now.getTime() - acknowledgedDaysAgo * DAY),
+                    changes: { create: [{ action: 'added', type: 'file', ref: 'shell.php' }] },
+                },
+            });
+        await raise(200, 100);
+        const recentlyAcknowledged = await raise(200, 10);
+        const open = await raise(200, null);
+
+        expect(await boot.pruneAlerts(now)).toBe(1);
+
+        const left = await prisma.alert.findMany({ orderBy: { id: 'asc' }, select: { id: true } });
+        expect(left).toEqual([{ id: recentlyAcknowledged.id }, { id: open.id }]);
+        expect(await prisma.inventoryChange.count()).toBe(2);
+    });
+});
+
 describe('pruneJobs', () => {
     it('deletes rows past the retention, keeping the last 5 per site and active rows', async () => {
         const a = await createSite('a.example.com');
