@@ -1,6 +1,11 @@
 import { schedule, type ScheduledTask } from 'node-cron';
 import { assertEncryptionKey } from '../crypto';
-import { deleteAlertsAcknowledgedBefore, getSettings, seedStorageRules } from '../db';
+import {
+    deleteAlertsAcknowledgedBefore,
+    failUnsentAlertMails,
+    getSettings,
+    seedStorageRules,
+} from '../db';
 import { errorMessage } from '../engine/cancel';
 import * as gristPush from '../grist/push';
 import * as notifier from '../notifications/notifier';
@@ -37,6 +42,8 @@ export async function boot(): Promise<void> {
     if (seeded > 0) console.log(`[boot] ${seeded} default storage rule(s) added`);
 
     if (!state.booted) {
+        // A mail that was leaving when the previous process stopped: its alert would say so for ever.
+        await failUnsentAlertMails(INTERRUPTED_MESSAGE);
         const swept = await sweepInterruptedJobs();
         if (swept.length > 0) {
             console.warn(`[boot] ${swept.length} backup(s) interrupted by the last restart`);

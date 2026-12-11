@@ -140,6 +140,24 @@ describe('notifyJobFailed, backup', () => {
         error.mockRestore();
     });
 
+    it('says on the alert which recipients the server refused', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const id = await createJob('error');
+        const partial = async () => ({
+            accepted: ['ops@example.com'],
+            rejected: ['me@example.com'],
+            response: '250 OK',
+        });
+
+        expect(await notifier.notifyJobFailed(id, partial)).toBe(true);
+
+        expect(await alerts()).toMatchObject([
+            { mailStatus: 'sent', mailError: 'Refused for me@example.com' },
+        ]);
+        expect(warn).toHaveBeenCalledOnce();
+        warn.mockRestore();
+    });
+
     it('ignores a backup that did not fail or no longer exists', async () => {
         const id = await createJob('success');
         expect(await notifier.notifyJobFailed(id)).toBe(false);

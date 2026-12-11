@@ -294,10 +294,11 @@ export const alertsQuerySchema = z.object({
 
 export type AlertsQuery = z.infer<typeof alertsQuerySchema>;
 
-/** The alerts to acknowledge; every open one when `ids` is left out. */
-export const acknowledgeAlertsSchema = z.object({
-    ids: z.array(z.number().int().positive()).min(1).max(1000).optional(),
-});
+/** The alerts to acknowledge: those named, or every open one up to an id (`AlertTarget` in `db.ts`). */
+export const acknowledgeAlertsSchema = z.union([
+    z.strictObject({ ids: z.array(z.number().int().positive()).min(1).max(1000) }),
+    z.strictObject({ upTo: z.number().int().positive() }),
+]);
 
 // ============ Auth ============
 

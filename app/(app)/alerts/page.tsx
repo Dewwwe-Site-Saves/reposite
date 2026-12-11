@@ -1,12 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { AcknowledgeButton } from '@/components/alerts/AcknowledgeButton';
 import { AlertsTable } from '@/components/alerts/AlertsTable';
 import { PageHeader } from '@/components/PageHeader';
 import { Pagination } from '@/components/Pagination';
 import { Card, CardContent } from '@/components/ui/card';
 import type { AlertView } from '@/lib/constants';
-import { countAlerts, listAlerts } from '@/lib/db';
+import { countAlerts, getOpenAlertSummary, listAlerts } from '@/lib/db';
 import { getCurrentUser } from '@/lib/session';
 import { alertsQuerySchema, type AlertsQuery } from '@/lib/validation';
 
@@ -43,11 +44,16 @@ export default async function AlertsPage({
     searchParams: Promise<SearchParams>;
 }) {
     const query = parseQuery(await searchParams);
-    const [alerts, counts, user] = await Promise.all([
+    const [alerts, counts, open, user] = await Promise.all([
         listAlerts(query),
         countAlerts(),
+        getOpenAlertSummary(),
         getCurrentUser(),
     ]);
+    // A page past the last one, reached by acknowledging everything it listed: back to the last that has rows.
+    if (alerts.items.length === 0 && alerts.total > 0) {
+        redirect(alertsHref(query.view, Math.ceil(alerts.total / alerts.pageSize)));
+    }
     const canAcknowledge = user?.role === 'admin';
     const tabs: { view: AlertView; label: string }[] = [
         { view: 'open', label: 'Open' },
@@ -61,7 +67,13 @@ export default async function AlertsPage({
                 subtitle="Failed runs, interrupted backups and inventory changes: what the mails say, kept here whether a mail left or not."
                 action={
                     canAcknowledge &&
-                    counts.open > 0 && <AcknowledgeButton label="Acknowledge all" />
+                    open.newestId !== null && (
+                        // Up to the newest alert this page knows of: one raised after it loaded has not been seen.
+                        <AcknowledgeButton
+                            target={{ upTo: open.newestId }}
+                            label="Acknowledge all"
+                        />
+                    )
                 }
             />
 

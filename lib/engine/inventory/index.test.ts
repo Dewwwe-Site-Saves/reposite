@@ -88,6 +88,8 @@ describe('runInventory', () => {
         remote.put('/www/wp-content/uploads/photo.jpg', 'jpg');
         remote.put('/www/wp-content/uploads/2026/12/deep.php', '<?php');
         remote.put('/www/wp-includes/load.php', '<?php');
+        // Left by a backup that was cut short: Reposite's own, not the site's.
+        remote.put('/www/dewwwe-backup.php', '<?php');
 
         const { inventory } = await runInventory(site);
 

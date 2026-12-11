@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    acknowledgeAlertsSchema,
     jobsQuerySchema,
     cronSchema,
     domainSchema,
@@ -265,6 +266,19 @@ describe('jobsQuerySchema', () => {
     it('rejects unknown statuses and oversized pages', () => {
         expect(jobsQuerySchema.safeParse({ status: 'done' }).success).toBe(false);
         expect(jobsQuerySchema.safeParse({ pageSize: '500' }).success).toBe(false);
+    });
+});
+
+describe('acknowledgeAlertsSchema', () => {
+    it('takes the alerts named, or every open one up to an id', () => {
+        expect(acknowledgeAlertsSchema.parse({ ids: [3, 7] })).toEqual({ ids: [3, 7] });
+        expect(acknowledgeAlertsSchema.parse({ upTo: 12 })).toEqual({ upTo: 12 });
+    });
+
+    it('refuses a request that names nothing: "all of them" would close alerts nobody has seen', () => {
+        expect(acknowledgeAlertsSchema.safeParse({}).success).toBe(false);
+        expect(acknowledgeAlertsSchema.safeParse({ ids: [] }).success).toBe(false);
+        expect(acknowledgeAlertsSchema.safeParse({ ids: [1], upTo: 5 }).success).toBe(false);
     });
 });
 

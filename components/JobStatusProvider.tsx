@@ -13,7 +13,7 @@ import { useRouter } from 'next/navigation';
 import type { JobKind } from '@/lib/constants';
 
 /**
- * One poller of `/api/status` for the whole page, shared through context: the sidebar counter, the history rows and the run buttons read the same snapshot. Server components are refreshed whenever the set of active backups changes (one queued, one claimed, one finished, queue drained), never on a plain tick.
+ * One poller of `/api/status` for the whole page, shared through context: the sidebar counter, the history rows and the run buttons read the same snapshot. Server components are refreshed whenever the set of active backups changes (one queued, one claimed, one finished, queue drained) or the open alerts do (one raised, one acknowledged), never on a plain tick. The alerts are in the key because the queue alone misses them: an alert raised while the tab was hidden leaves the queue as empty as it was.
  */
 
 const POLL_MS = 3000;
@@ -45,6 +45,8 @@ export function JobStatusProvider({ children }: { children: React.ReactNode }) {
         running: [],
         pending: [],
     });
+    /** Count and newest id of the open alerts, as one string to compare. */
+    const [alertsKey, setAlertsKey] = useState('');
     const [loaded, setLoaded] = useState(false);
     const lastKey = useRef<string | null>(null);
 
@@ -57,13 +59,18 @@ export function JobStatusProvider({ children }: { children: React.ReactNode }) {
                 return;
             }
             if (!res.ok) return;
-            const data = (await res.json()) as { running: ActiveJob[]; pending: ActiveJob[] };
+            const data = (await res.json()) as {
+                running: ActiveJob[];
+                pending: ActiveJob[];
+                alerts: { count: number; newestId: number | null };
+            };
             // Same queue as last tick: keep the previous object so consumers do not re-render.
             setSnapshot((prev) =>
                 snapshotKey(prev) === snapshotKey(data)
                     ? prev
                     : { running: data.running, pending: data.pending },
             );
+            setAlertsKey(`${data.alerts.count}:${data.alerts.newestId}`);
             setLoaded(true);
         } catch {
             // Transient network error: the next tick retries.
@@ -78,8 +85,8 @@ export function JobStatusProvider({ children }: { children: React.ReactNode }) {
         return () => clearInterval(interval);
     }, [refresh]);
 
-    // Refresh the server-rendered data when the queue changes shape, not on every tick.
-    const key = snapshotKey(snapshot);
+    // Refresh the server-rendered data when the queue or the open alerts change, not on every tick.
+    const key = `${snapshotKey(snapshot)}|${alertsKey}`;
     useEffect(() => {
         if (!loaded) return;
         if (lastKey.current !== null && lastKey.current !== key) router.refresh();

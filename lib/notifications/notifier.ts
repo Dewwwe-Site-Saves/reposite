@@ -138,22 +138,26 @@ export async function notifyInventoryChanges(send: MailSender = sendMail): Promi
     );
 }
 
-/** Sends the mail that carries these alerts and writes on them what became of it: `sent`, or `onFailure` with the reason. Never rejects for a mail that could not be sent. */
+/** Sends the mail that carries these alerts and writes on them what became of it: `sent`, with the recipients the server refused when it took the mail for some only, or `onFailure` with the reason. Never rejects for a mail that could not be sent. */
 async function deliver(
     alertIds: number[],
     what: string,
     onFailure: 'failed' | 'pending',
     send: () => Promise<SendResult>,
 ): Promise<boolean> {
-    let error: string | null = null;
+    let result: SendResult;
     try {
-        logResult(what, await send());
+        result = await send();
     } catch (cause) {
-        error = errorMessage(cause);
+        const error = errorMessage(cause);
         console.error(`[notify] ${what}: mail not sent: ${error}`);
+        await recordAlertMail(alertIds, onFailure, error);
+        return false;
     }
-    await recordAlertMail(alertIds, error === null ? 'sent' : onFailure, error);
-    return error === null;
+    const refused = result.rejected.length > 0 ? `Refused for ${result.rejected.join(', ')}` : null;
+    if (refused) console.warn(`[notify] ${what}: ${refused}`);
+    await recordAlertMail(alertIds, 'sent', refused);
+    return true;
 }
 
 /** The inventory run of the site that finished just before this one, aside from the cancelled ones and those a restart interrupted: they say nothing about the site. */
@@ -171,15 +175,6 @@ async function previousInventoryFailed(siteId: number, jobId: number): Promise<b
         select: { status: true },
     });
     return previous?.status === 'error';
-}
-
-/** Partial refusals do not reject the send: they are only visible here. */
-function logResult(what: string, result: SendResult): void {
-    if (result.rejected.length > 0) {
-        console.warn(
-            `[notify] ${what}: recipients refused by the server: ${result.rejected.join(', ')}`,
-        );
-    }
 }
 
 /** A backup the boot sweep marked as failed. */

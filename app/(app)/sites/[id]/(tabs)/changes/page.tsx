@@ -48,7 +48,7 @@ export default async function SiteChangesPage({ params }: { params: Promise<{ id
                     {changes.length === 0 ? (
                         <div className="py-8 text-center text-sm text-muted-foreground">
                             {site.inventoryAt
-                                ? 'Nothing has changed since the first inventory of the site.'
+                                ? 'No change on record. A change is kept as long as its alert, which goes once acknowledged and past the retention of the backups.'
                                 : 'No inventory yet: the first one is stored without being compared with anything.'}
                         </div>
                     ) : (

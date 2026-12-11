@@ -27,7 +27,8 @@ export default async function InventoryChangesPage() {
             <CardContent className="p-0">
                 {changes.length === 0 ? (
                     <div className="py-16 text-center text-muted-foreground">
-                        No change has been found yet.
+                        No change on record. A change is kept as long as its alert, which goes once
+                        acknowledged and past the retention of the backups.
                     </div>
                 ) : (
                     <InventoryChangesTable changes={changes} showSite={true} />

@@ -1,3 +1,4 @@
+import { isBackupArtifact } from '../sync';
 import type {
     CmsAdapter,
     CmsReading,
@@ -43,7 +44,14 @@ export const wordpress: CmsAdapter = {
         }
         const content = await reader.list(CONTENT_DIR);
         const components: Component[] = [];
-        const watched = [...watchedFiles('', root), ...watchedFiles(CONTENT_DIR, content)];
+        // What a backup drops at the web root is its own: a run cut short leaves the dump helper there until the next one, and it is no news about the site.
+        const ownFiles = new Set(
+            root.map((entry) => entry.name).filter((name) => isBackupArtifact(name)),
+        );
+        const watched = [
+            ...watchedFiles('', root, ownFiles),
+            ...watchedFiles(CONTENT_DIR, content),
+        ];
         const folders = [
             ['plugins', readPlugins],
             ['mu-plugins', readMustUsePlugins],
@@ -98,16 +106,16 @@ function withoutExtension(fileName: string): string {
     return fileName.slice(0, fileName.lastIndexOf('.'));
 }
 
-/** The watched files of one directory, those reported as components left out. `dir` is `''` for the web root. */
+/** The watched files of one directory, without those named in `except`: the ones reported as components, the backup's own at the web root. `dir` is `''` for the web root. */
 function watchedFiles(
     dir: string,
     entries: readonly InventoryEntry[],
-    components: ReadonlySet<string> = new Set(),
+    except: ReadonlySet<string> = new Set(),
 ): WatchedPath[] {
     return entries
         .filter(
             (entry) =>
-                entry.type === 'file' && isWatchedFile(entry.name) && !components.has(entry.name),
+                entry.type === 'file' && isWatchedFile(entry.name) && !except.has(entry.name),
         )
         .map((entry) => ({ path: dir === '' ? entry.name : `${dir}/${entry.name}`, type: 'file' }));
 }

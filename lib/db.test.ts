@@ -68,9 +68,9 @@ describe('alerts', () => {
         const second = await raise('inventory-failed', 20);
         const other = await db.createUser('other@example.com', 'hash');
 
-        expect(await db.acknowledgeAlerts(adminId, [first])).toBe(1);
+        expect(await db.acknowledgeAlerts(adminId, { ids: [first] })).toBe(1);
         // Already acknowledged: the first author stays.
-        expect(await db.acknowledgeAlerts(other.id, [first])).toBe(0);
+        expect(await db.acknowledgeAlerts(other.id, { ids: [first] })).toBe(0);
 
         expect(await db.countAlerts()).toEqual({ open: 1, all: 2 });
         expect(await db.countOpenAlerts()).toBe(1);
@@ -84,17 +84,51 @@ describe('alerts', () => {
         expect(all.items[1]!.acknowledgedAt).not.toBeNull();
     });
 
-    it('acknowledges every open alert when none is named', async () => {
+    it('acknowledges the open alerts up to the newest one a page knew of, and none raised since', async () => {
         await raise('backup-failed', 30);
-        await raise('backup-interrupted', 20);
+        const shown = await raise('backup-interrupted', 20);
+        expect(await db.getOpenAlertSummary()).toEqual({ count: 2, newestId: shown });
+        const unseen = await raise('inventory-changed', 1);
 
-        expect(await db.acknowledgeAlerts(adminId)).toBe(2);
-        expect(await db.countOpenAlerts()).toBe(0);
+        expect(await db.acknowledgeAlerts(adminId, { upTo: shown })).toBe(2);
+
+        expect(await db.getOpenAlertSummary()).toEqual({ count: 1, newestId: unseen });
+    });
+
+    it('has no newest open alert once all are acknowledged', async () => {
+        const id = await raise('backup-failed', 30);
+        await db.acknowledgeAlerts(adminId, { ids: [id] });
+
+        expect(await db.getOpenAlertSummary()).toEqual({ count: 0, newestId: null });
+    });
+
+    it('settles the mails a restart left unsent, except the inventory changes that wait for a recap', async () => {
+        const pending = (type: string) =>
+            prisma.alert.create({ data: { siteId, type, mailStatus: 'pending' } });
+        const failed = await pending('backup-failed');
+        const changed = await pending('inventory-changed');
+        const sent = await prisma.alert.create({
+            data: { siteId, type: 'backup-failed', mailStatus: 'sent' },
+        });
+
+        expect(await db.failUnsentAlertMails('Interrupted by server restart')).toBe(1);
+
+        const state = async (id: number) =>
+            prisma.alert.findUniqueOrThrow({
+                where: { id },
+                select: { mailStatus: true, mailError: true },
+            });
+        expect(await state(failed.id)).toEqual({
+            mailStatus: 'failed',
+            mailError: 'Interrupted by server restart',
+        });
+        expect(await state(changed.id)).toEqual({ mailStatus: 'pending', mailError: null });
+        expect(await state(sent.id)).toEqual({ mailStatus: 'sent', mailError: null });
     });
 
     it('keeps an acknowledged alert when its author is deleted', async () => {
         const id = await raise('backup-failed', 30);
-        await db.acknowledgeAlerts(adminId, [id]);
+        await db.acknowledgeAlerts(adminId, { ids: [id] });
         await prisma.user.delete({ where: { id: adminId } });
 
         const { items } = await db.listAlerts({ view: 'all', page: 1, pageSize: 25 });

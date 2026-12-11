@@ -49,10 +49,17 @@ function AlertDetail({ alert }: { alert: AlertRow }) {
 function MailState({ alert }: { alert: AlertRow }) {
     switch (alert.mailStatus) {
         case 'sent':
-            return <span>Mail sent</span>;
+            // The server took the mail but not for everybody.
+            return alert.mailError ? (
+                <span className="text-warning">Mail sent. {alert.mailError}</span>
+            ) : (
+                <span>Mail sent</span>
+            );
         case 'failed':
             return <span className="text-destructive">Mail not sent: {alert.mailError}</span>;
         case 'pending':
+            // Only the inventory changes wait for a recap; any other mail leaves as its alert is raised.
+            if (alert.type !== 'inventory-changed') return <span>Mail being sent</span>;
             return alert.mailError ? (
                 <span className="text-warning">
                     Mail waiting for the next recap, the last one failed: {alert.mailError}
@@ -148,7 +155,7 @@ export function AlertsTable({
                                     ) : (
                                         canAcknowledge && (
                                             <AcknowledgeButton
-                                                ids={[alert.id]}
+                                                target={{ ids: [alert.id] }}
                                                 label="Acknowledge"
                                             />
                                         )

@@ -357,19 +357,46 @@ export function countOpenAlerts(): Promise<number> {
     return prisma.alert.count({ where: { acknowledgedAt: null } });
 }
 
+/** How many alerts are open and which is the newest. The pair moves whenever one is raised or acknowledged: the status poll carries it so a page left open notices, and "Acknowledge all" stops at the newest one its page knew of. */
+export async function getOpenAlertSummary(): Promise<{ count: number; newestId: number | null }> {
+    const { _count, _max } = await prisma.alert.aggregate({
+        where: { acknowledgedAt: null },
+        _count: true,
+        _max: { id: true },
+    });
+    return { count: _count, newestId: _max.id };
+}
+
 /** For the tabs of the Alerts page. */
 export async function countAlerts(): Promise<Record<AlertView, number>> {
     const [open, all] = await Promise.all([countOpenAlerts(), prisma.alert.count()]);
     return { open, all };
 }
 
+/** The alerts to acknowledge: those named, or every open one up to an id, the newest the page had shown. Never "all of them": an alert raised since the page was loaded has not been seen. */
+export type AlertTarget = { ids: number[] } | { upTo: number };
+
 /**
- * Acknowledges the open alerts among `ids`, every open one when `ids` is left out, and returns how many. One state for everybody: an alert is dealt with once, and who did it is kept. An alert already acknowledged keeps its first author.
+ * Acknowledges the open alerts of the target and returns how many. One state for everybody: an alert is dealt with once, and who did it is kept. An alert already acknowledged keeps its first author.
  */
-export async function acknowledgeAlerts(userId: number, ids?: number[]): Promise<number> {
+export async function acknowledgeAlerts(userId: number, target: AlertTarget): Promise<number> {
     const { count } = await prisma.alert.updateMany({
-        where: { acknowledgedAt: null, ...(ids && { id: { in: ids } }) },
+        where: {
+            acknowledgedAt: null,
+            id: 'ids' in target ? { in: target.ids } : { lte: target.upTo },
+        },
         data: { acknowledgedAt: new Date(), acknowledgedById: userId },
+    });
+    return count;
+}
+
+/**
+ * Settles the alerts whose mail was being sent when the process stopped: nothing will ever send it. The inventory changes are left waiting, the next recap carries them. Returns how many were settled.
+ */
+export async function failUnsentAlertMails(reason: string): Promise<number> {
+    const { count } = await prisma.alert.updateMany({
+        where: { mailStatus: 'pending', type: { not: 'inventory-changed' } },
+        data: { mailStatus: 'failed', mailError: reason },
     });
     return count;
 }
