@@ -1,5 +1,88 @@
 import { describe, expect, it } from 'vitest';
-import { compareVersions, groupComponents, newestVersion, type ComponentRow } from './inventory';
+import {
+    compareVersions,
+    diffInventory,
+    groupComponents,
+    newestVersion,
+    type ComponentRow,
+    type InventoryState,
+} from './inventory';
+
+describe('diffInventory', () => {
+    const forms = { type: 'plugin', slug: 'forms', name: 'Forms', version: '2.1.0' } as const;
+    const classic = { type: 'theme', slug: 'classic', name: 'Classic', version: '1.4' } as const;
+    const index = { path: 'index.php', type: 'file' } as const;
+    const state = (overrides: Partial<InventoryState> = {}): InventoryState => ({
+        components: [forms, classic],
+        watched: [index],
+        ...overrides,
+    });
+
+    it('finds nothing between two identical inventories', () => {
+        expect(diffInventory(state(), state())).toEqual([]);
+    });
+
+    it('reports the components that appeared, then those that went', () => {
+        const seo = { type: 'plugin', slug: 'seo', name: 'SEO Pack', version: null } as const;
+
+        expect(diffInventory(state(), state({ components: [forms, seo] }))).toEqual([
+            { action: 'added', type: 'plugin', ref: 'seo', name: 'SEO Pack', version: null },
+            { action: 'removed', type: 'theme', ref: 'classic', name: 'Classic', version: '1.4' },
+        ]);
+    });
+
+    it('does not take a new version, or a new name, for a change', () => {
+        const updated = { ...forms, name: 'Forms Pro', version: '3.0.0' };
+
+        expect(diffInventory(state(), state({ components: [updated, classic] }))).toEqual([]);
+    });
+
+    it('tells a plugin from a theme of the same slug', () => {
+        const theme = { type: 'theme', slug: 'forms', name: 'Forms', version: '1.0' } as const;
+
+        expect(diffInventory(state(), state({ components: [forms, classic, theme] }))).toEqual([
+            { action: 'added', type: 'theme', ref: 'forms', name: 'Forms', version: '1.0' },
+        ]);
+    });
+
+    it('reports the watched paths after the components', () => {
+        const next = state({
+            components: [forms],
+            watched: [
+                { path: 'wp-content/plugins/assets-only', type: 'dir' },
+                { path: 'wp-content/uploads/shell.php', type: 'file' },
+            ],
+        });
+
+        expect(diffInventory(state(), next)).toEqual([
+            { action: 'removed', type: 'theme', ref: 'classic', name: 'Classic', version: '1.4' },
+            {
+                action: 'added',
+                type: 'dir',
+                ref: 'wp-content/plugins/assets-only',
+                name: null,
+                version: null,
+            },
+            {
+                action: 'added',
+                type: 'file',
+                ref: 'wp-content/uploads/shell.php',
+                name: null,
+                version: null,
+            },
+            { action: 'removed', type: 'file', ref: 'index.php', name: null, version: null },
+        ]);
+    });
+
+    it('leaves the watched paths alone when either side did not look', () => {
+        const paths = [{ path: 'shell.php', type: 'file' } as const];
+
+        // A backup read the components only: nothing is known to have gone.
+        expect(diffInventory(state(), state({ watched: null }))).toEqual([]);
+        // The first list of paths of a site: nothing is known to be new.
+        expect(diffInventory(state({ watched: null }), state({ watched: paths }))).toEqual([]);
+    });
+});
 
 describe('compareVersions', () => {
     it('compares numeric segments as numbers', () => {

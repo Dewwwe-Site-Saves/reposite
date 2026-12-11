@@ -1,4 +1,6 @@
 import type { JobKind } from '../constants';
+import { CHANGE_TYPE_LABELS, changeSubject } from '../format';
+import type { InventoryChangeEntry } from '../inventory';
 import type { Mail } from './mailer';
 
 /**
@@ -32,6 +34,12 @@ export interface InterruptedMailInput {
     domains: string[];
     appUrl: string | null;
     timeZone?: string;
+}
+
+export interface InventoryChangesMailInput {
+    /** The sites whose inventory changed, each with what appeared and what went. */
+    sites: { siteId: number; domain: string; changes: readonly InventoryChangeEntry[] }[];
+    appUrl: string | null;
 }
 
 export function failureMail(input: FailureMailInput): Mail {
@@ -96,6 +104,47 @@ export function interruptedMail(input: InterruptedMailInput): Mail {
     ].join('\n');
 
     return { subject: `${SUBJECT_PREFIX} ${count} ${noun} interrupted by a restart`, text, html };
+}
+
+/** One mail for every site whose inventory changed: what appeared and what went, site by site. */
+export function inventoryChangesMail(input: InventoryChangesMailInput): Mail {
+    const count = input.sites.length;
+    const single = count === 1 ? input.sites[0]!.domain : null;
+    const intro = single
+        ? `The inventory of ${single} changed since its previous reading.`
+        : `The inventory of ${count} sites changed since their previous reading.`;
+    // A backup reads components too, but the mail must not read as a backup report.
+    const note = 'This comes from the inventory of the live site, not from the backups.';
+    const link = input.appUrl ? `${input.appUrl}/alerts` : null;
+    const line = (change: InventoryChangeEntry) =>
+        `${change.action === 'added' ? '+' : '-'} ${CHANGE_TYPE_LABELS[change.type]}: ${changeSubject(change)}`;
+
+    const text = [
+        intro,
+        note,
+        ...input.sites.flatMap((site) => ['', site.domain, ...site.changes.map(line)]),
+        ...(link ? ['', `Alerts: ${link}`] : []),
+    ].join('\n');
+
+    const html = [
+        `<p>${escapeHtml(intro)}<br>${note}</p>`,
+        ...input.sites.map((site) => {
+            const title = input.appUrl
+                ? `<a href="${escapeHtml(`${input.appUrl}/sites/${site.siteId}/changes`)}">${escapeHtml(site.domain)}</a>`
+                : escapeHtml(site.domain);
+            const items = site.changes.map((change) => `<li>${escapeHtml(line(change))}</li>`);
+            return `<p><strong>${title}</strong></p><ul style="list-style:none;padding-left:0;font-family:monospace">${items.join('')}</ul>`;
+        }),
+        link ? `<p><a href="${escapeHtml(link)}">Open the alerts</a></p>` : '',
+    ].join('\n');
+
+    return {
+        subject: single
+            ? `${SUBJECT_PREFIX} Inventory changed: ${single}`
+            : `${SUBJECT_PREFIX} Inventory changed on ${count} sites`,
+        text,
+        html,
+    };
 }
 
 export function testMail(input: { appUrl: string | null }): Mail {

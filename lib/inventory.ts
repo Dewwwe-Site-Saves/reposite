@@ -1,6 +1,84 @@
 /**
- * Views over the stored inventories, shared by the pages that show them. No database access here: the rows come in, the shapes the interface needs come out.
+ * Views over the stored inventories, shared by the pages that show them, and the comparison of two inventories. No database access here: the rows come in, the shapes the interface needs come out.
  */
+
+import type { ChangeAction } from './constants';
+import type { Component, ComponentType, WatchedPath } from './engine/inventory/types';
+
+/** What is compared from one inventory of a site to the next. `watched` is null when that side has nothing to compare: a reading that did not look, or paths stored under another watch list. */
+export interface InventoryState {
+    components: readonly Component[];
+    watched: readonly WatchedPath[] | null;
+}
+
+/** What a change is about: a component, by its type, or a watched path, by its kind. */
+export type ChangeSubjectType = ComponentType | WatchedPath['type'];
+
+/** One difference between two inventories of a site. */
+export interface InventoryChangeEntry {
+    action: ChangeAction;
+    type: ChangeSubjectType;
+    /** Slug of the component, or path of the file or folder from the web root. */
+    ref: string;
+    /** Display name of a component, null for a path. */
+    name: string | null;
+    /** Version of a component: as it appeared, or as last seen before it went. */
+    version: string | null;
+}
+
+/**
+ * What appeared and what went between two inventories of a site, components first: a component is the same when its type and slug are, a watched path when its path and kind are. A version that moved is not a change, updates being the ordinary life of a site. The watched paths are compared only when both sides hold them, so a reading that did not look removes nothing and a first list of paths adds nothing.
+ */
+export function diffInventory(
+    previous: InventoryState,
+    next: InventoryState,
+): InventoryChangeEntry[] {
+    const changes = appearedAndGone(
+        previous.components,
+        next.components,
+        (component) => `${component.type}\0${component.slug}`,
+        (component, action) => ({
+            action,
+            type: component.type,
+            ref: component.slug,
+            name: component.name,
+            version: component.version,
+        }),
+    );
+    if (!previous.watched || !next.watched) return changes;
+    return [
+        ...changes,
+        ...appearedAndGone(
+            previous.watched,
+            next.watched,
+            (watched) => `${watched.type}\0${watched.path}`,
+            (watched, action) => ({
+                action,
+                type: watched.type,
+                ref: watched.path,
+                name: null,
+                version: null,
+            }),
+        ),
+    ];
+}
+
+/** The items only `after` holds, then those only `before` holds, each in the order of its list. */
+function appearedAndGone<T>(
+    before: readonly T[],
+    after: readonly T[],
+    key: (item: T) => string,
+    toEntry: (item: T, action: ChangeAction) => InventoryChangeEntry,
+): InventoryChangeEntry[] {
+    const beforeKeys = new Set(before.map(key));
+    const afterKeys = new Set(after.map(key));
+    return [
+        ...after.filter((item) => !beforeKeys.has(key(item))).map((item) => toEntry(item, 'added')),
+        ...before
+            .filter((item) => !afterKeys.has(key(item)))
+            .map((item) => toEntry(item, 'removed')),
+    ];
+}
 
 export interface ComponentRow {
     /** CMS of the site the component was read on. */

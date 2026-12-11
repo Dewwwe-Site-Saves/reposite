@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { LOG_TAIL_LINES, failureMail, interruptedMail, testMail } from './templates';
+import {
+    LOG_TAIL_LINES,
+    failureMail,
+    interruptedMail,
+    inventoryChangesMail,
+    testMail,
+} from './templates';
 
 const base = {
     domain: 'site.test',
@@ -84,5 +90,80 @@ describe('testMail', () => {
     it('mentions the instance when the app URL is known', () => {
         expect(testMail({ appUrl: null }).text).not.toContain('Instance:');
         expect(testMail({ appUrl: 'https://x.test' }).text).toContain('Instance: https://x.test');
+    });
+});
+
+describe('inventoryChangesMail', () => {
+    const shop = {
+        siteId: 7,
+        domain: 'shop.test',
+        changes: [
+            {
+                action: 'added',
+                type: 'plugin',
+                ref: 'forms',
+                name: 'Forms & Co',
+                version: '2.1.0',
+            },
+            { action: 'removed', type: 'theme', ref: 'classic', name: 'Classic', version: null },
+            {
+                action: 'added',
+                type: 'file',
+                ref: 'wp-content/uploads/shell.php',
+                name: null,
+                version: null,
+            },
+            {
+                action: 'added',
+                type: 'dir',
+                ref: 'wp-content/plugins/assets-only',
+                name: null,
+                version: null,
+            },
+        ],
+    } as const;
+    const blog = {
+        siteId: 9,
+        domain: 'blog.test',
+        changes: [
+            { action: 'removed', type: 'mu-plugin', ref: 'cache', name: 'cache', version: null },
+        ],
+    } as const;
+
+    it('names the only site in the subject and lists what appeared and what went', () => {
+        const mail = inventoryChangesMail({ sites: [shop], appUrl: null });
+
+        expect(mail.subject).toBe('[Reposite] Inventory changed: shop.test');
+        expect(mail.text.split('\n')).toEqual([
+            'The inventory of shop.test changed since its previous reading.',
+            'This comes from the inventory of the live site, not from the backups.',
+            '',
+            'shop.test',
+            '+ Plugin: Forms & Co 2.1.0 (forms)',
+            '- Theme: Classic (classic)',
+            '+ File: wp-content/uploads/shell.php',
+            '+ Folder: wp-content/plugins/assets-only',
+        ]);
+        expect(mail.html).toContain('<li>+ Plugin: Forms &amp; Co 2.1.0 (forms)</li>');
+        expect(mail.html).not.toContain('href');
+    });
+
+    it('counts the sites in the subject when there are several', () => {
+        const mail = inventoryChangesMail({ sites: [shop, blog], appUrl: null });
+
+        expect(mail.subject).toBe('[Reposite] Inventory changed on 2 sites');
+        expect(mail.text).toContain('The inventory of 2 sites changed since their previous');
+        expect(mail.text).toContain('\n\nblog.test\n- Must-use plugin: cache (cache)');
+    });
+
+    it('links the alerts and the changes of each site when the app URL is known', () => {
+        const mail = inventoryChangesMail({
+            sites: [shop],
+            appUrl: 'https://backups.example.com',
+        });
+
+        expect(mail.text).toContain('Alerts: https://backups.example.com/alerts');
+        expect(mail.html).toContain('href="https://backups.example.com/sites/7/changes"');
+        expect(mail.html).toContain('href="https://backups.example.com/alerts"');
     });
 });

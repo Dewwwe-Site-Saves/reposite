@@ -1,6 +1,7 @@
 /** Display helpers shared by server and client components. */
 
 import { CMS_LABELS, type ComponentType } from './engine/inventory/types';
+import type { ChangeSubjectType, InventoryChangeEntry } from './inventory';
 
 export function formatDuration(ms: number): string {
     const secs = Math.round(ms / 1000);
@@ -52,3 +53,21 @@ export const COMPONENT_TYPE_LABELS: Record<ComponentType, string> = {
     module: 'Modules',
     theme: 'Themes',
 };
+
+/** What an inventory change is about, in the singular: one line names one thing. */
+export const CHANGE_TYPE_LABELS: Record<ChangeSubjectType, string> = {
+    plugin: 'Plugin',
+    'mu-plugin': 'Must-use plugin',
+    module: 'Module',
+    theme: 'Theme',
+    file: 'File',
+    dir: 'Folder',
+};
+
+/** `Forms 2.1.0 (forms)` for a component, the path for a file or a folder. */
+export function changeSubject(
+    change: Pick<InventoryChangeEntry, 'ref' | 'name' | 'version'>,
+): string {
+    if (change.name === null) return change.ref;
+    return `${change.name}${change.version ? ` ${change.version}` : ''} (${change.ref})`;
+}
