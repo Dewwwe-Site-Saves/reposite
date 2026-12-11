@@ -19,6 +19,14 @@ Everything below is code that exists and is covered by tests, but has not yet be
 - [ ] Inventory changes, detection: a file dropped at the web root of a test site (`test.php`) raises one alert at the next inventory run, the recap mail arrives once the queue is empty, and removing the file raises a second one
 - [ ] Alerts: a failed backup shows on the Alerts page with the state of its mail, the sidebar counts it, and acknowledging it clears the count
 
+## Checks pending on the workflows
+
+The workflows changed on 2026-12-11: no layer cache for the image, no image for a push that only touches documentation, no CI on a tag, one `staging` build at a time. Seen since: a push to `main` runs CI and one image build, in about two minutes where it took four. Left to see:
+
+- [ ] A push that only touches `.md` files runs CI and builds no image
+- [ ] Two pushes to `main` in a row: the image build of the first ends as cancelled, and `staging` is the second
+- [ ] The next version tag: no CI run, an image build of about two minutes, the Release with the version once in its title, then the redeploy. GitHub does not apply path filters to a tag; if the tag builds no image all the same, `paths-ignore` is to remove from `docker-build-push.yml`, and the workflow can be run by hand in the meantime
+
 ## Next
 
 Features with a rough design, in the order they are likely to be built.
